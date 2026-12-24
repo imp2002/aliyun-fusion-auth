@@ -3,6 +3,17 @@ name: Release
 on:
   push:
     tags: ['v[0-9]*.[0-9]*.[0-9]*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag name (e.g. v0.2.0)
+        required: true
+        type: string
+      skip_ios_runner:
+        description: Skip macOS cleanup job when GitHub macOS runner pool is unavailable
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -16,23 +27,39 @@ jobs:
     name: Validate release tag
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.resolve.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Resolve release tag
+        id: resolve
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            TAG_NAME="$INPUT_TAG"
+          else
+            TAG_NAME="$GITHUB_REF_NAME"
+          fi
+          echo "tag=$TAG_NAME" >> "$GITHUB_OUTPUT"
       - name: Require a commit from main
         run: git merge-base --is-ancestor HEAD origin/main
       - name: Check version tag
-        run: python3 .github/scripts/prepare_release.py "$GITHUB_REF_NAME"
+        run: python3 .github/scripts/prepare_release.py "${{ steps.resolve.outputs.tag }}"
 
   checks:
     needs: version
     uses: ./.github/workflows/ci.yml
+    with:
+      skip_ios_runner: ${{ github.event_name == 'workflow_dispatch' && inputs.skip_ios_runner }}
 
   pub-dev:
     name: Publish to pub.dev
-    needs: checks
+    needs: [version, checks]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -66,7 +93,7 @@ jobs:
           sdk: ${{ steps.dart.outputs.version }}
       - name: Prepare package and changelog
         run: >-
-          python3 .github/scripts/prepare_release.py "$GITHUB_REF_NAME"
+          python3 .github/scripts/prepare_release.py "${{ needs.version.outputs.tag }}"
           --package-dir "$RUNNER_TEMP/pub-package"
       - run: flutter pub get
         working-directory: ${{ runner.temp }}/pub-package
@@ -76,7 +103,7 @@ jobs:
 
   github-release:
     name: Create GitHub Release
-    needs: pub-dev
+    needs: [version, pub-dev]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -89,22 +116,23 @@ jobs:
       - name: Prepare release notes
         id: release
         run: >-
-          python3 .github/scripts/prepare_release.py "$GITHUB_REF_NAME"
+          python3 .github/scripts/prepare_release.py "${{ needs.version.outputs.tag }}"
           --notes "$RUNNER_TEMP/release-notes.md"
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.version.outputs.tag }}
           PRERELEASE: ${{ steps.release.outputs.prerelease }}
         run: |
-          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
-            echo "Release $GITHUB_REF_NAME already exists."
+          if gh release view "$RELEASE_TAG" > /dev/null 2>&1; then
+            echo "Release $RELEASE_TAG already exists."
             exit 0
           fi
           flags=()
           if [[ "$PRERELEASE" == true ]]; then
             flags+=(--prerelease)
           fi
-          gh release create "$GITHUB_REF_NAME" --verify-tag \
-            --title "$GITHUB_REF_NAME" \
+          gh release create "$RELEASE_TAG" --target "$GITHUB_SHA" \
+            --title "$RELEASE_TAG" \
             --notes-file "$RUNNER_TEMP/release-notes.md" "${flags[@]}"
