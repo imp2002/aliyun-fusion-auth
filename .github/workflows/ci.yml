@@ -58,7 +58,7 @@ jobs:
   ios-cleanup:
     name: iOS cleanup tests
     if: ${{ !inputs.skip_ios_runner }}
-    runs-on: macos-latest
+    runs-on: macos-26
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
