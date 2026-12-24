@@ -164,8 +164,7 @@ class AliyunFusionAuth {
           if (config.emailLoginLabel != null)
             'emailLoginLabel': config.emailLoginLabel,
           if (config.loginCard != null) 'loginCard': config.loginCard!.toMap(),
-          if (config.retainNumberPage && currentPlatform == 'iOS')
-            'retainNumberPage': true,
+          if (config.retainNumberPage) 'retainNumberPage': true,
         },
       ).timeout(const Duration(minutes: 5));
       final token = result?['verifyToken'];

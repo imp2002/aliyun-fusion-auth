@@ -155,6 +155,57 @@ static UIImage *AFCheckBoxImage(BOOL checked, UIColor *strokeColor, UIColor *fil
   return [image imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
 }
 
+static UIImage *AFPhoneHeroBadgeImage(BOOL isDark, UIColor *brandBlue) {
+  CGSize size = CGSizeMake(64, 64);
+  UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size];
+  UIImage *image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+    CGRect rect = (CGRect){CGPointZero, size};
+    UIBezierPath *bgPath = [UIBezierPath bezierPathWithRoundedRect:rect cornerRadius:20];
+    CGContextSaveGState(ctx.CGContext);
+    [bgPath addClip];
+    UIColor *top = [brandBlue colorWithAlphaComponent:isDark ? 0.24 : 0.15];
+    UIColor *bottom = [brandBlue colorWithAlphaComponent:isDark ? 0.10 : 0.06];
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    NSArray *colors = @[ (__bridge id)top.CGColor, (__bridge id)bottom.CGColor ];
+    CGGradientRef gradient = CGGradientCreateWithColors(space, (__bridge CFArrayRef)colors, NULL);
+    CGContextDrawLinearGradient(ctx.CGContext, gradient, CGPointZero,
+                                CGPointMake(size.width, size.height), 0);
+    CGGradientRelease(gradient);
+    CGColorSpaceRelease(space);
+    CGContextRestoreGState(ctx.CGContext);
+
+    UIBezierPath *borderPath = [UIBezierPath bezierPathWithRoundedRect:CGRectInset(rect, 0.5, 0.5)
+                                                          cornerRadius:19.5];
+    borderPath.lineWidth = 1.0;
+    [[brandBlue colorWithAlphaComponent:isDark ? 0.24 : 0.14] setStroke];
+    [borderPath stroke];
+
+    // Minimalist rounded smartphone outline matching Flutter's Icons.phone_iphone_rounded.
+    CGRect phoneRect = CGRectMake(23, 18, 18, 28);
+    UIBezierPath *phone = [UIBezierPath bezierPathWithRoundedRect:phoneRect cornerRadius:3.5];
+    phone.lineWidth = 2.2;
+    [brandBlue setStroke];
+    [phone stroke];
+
+    UIBezierPath *homeDot = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(30.6, 40.4, 2.8, 2.8)];
+    [brandBlue setFill];
+    [homeDot fill];
+  }];
+  return [image imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
+}
+
+static CABasicAnimation *AFFadeAnimation(CGFloat fromAlpha, CGFloat toAlpha,
+                                         CFTimeInterval duration) {
+  CABasicAnimation *anim = [CABasicAnimation animationWithKeyPath:@"opacity"];
+  anim.fromValue = @(fromAlpha);
+  anim.toValue = @(toAlpha);
+  anim.duration = duration;
+  anim.timingFunction = [CAMediaTimingFunction
+      functionWithName:(toAlpha > fromAlpha ? kCAMediaTimingFunctionEaseOut
+                                            : kCAMediaTimingFunctionEaseIn)];
+  return anim;
+}
+
 static BOOL AFResolveDarkMode(NSNumber *overrideDarkMode, UIViewController *presenter) {
   if (overrideDarkMode != nil) {
     return overrideDarkMode.boolValue;
@@ -1001,11 +1052,11 @@ static AFFusionSession *AFActiveSession;
                                                      alpha:1.0]
                                    : UIColor.whiteColor;
     UIColor *textPrimary =
-        isDark ? [UIColor colorWithRed:0xF6 / 255.0 green:0xF6 / 255.0 blue:0xF6 / 255.0 alpha:1.0]
+        isDark ? [UIColor colorWithRed:0xF5 / 255.0 green:0xF5 / 255.0 blue:0xF7 / 255.0 alpha:1.0]
                : [UIColor colorWithRed:0x17 / 255.0 green:0x19 / 255.0 blue:0x1D / 255.0 alpha:1.0];
     UIColor *textSecondary =
-        isDark ? [UIColor colorWithRed:0xA1 / 255.0 green:0xA7 / 255.0 blue:0xB3 / 255.0 alpha:1.0]
-               : [UIColor colorWithRed:0x68 / 255.0 green:0x70 / 255.0 blue:0x7D / 255.0 alpha:1.0];
+        isDark ? [UIColor colorWithRed:0xB6 / 255.0 green:0xBB / 255.0 blue:0xC4 / 255.0 alpha:1.0]
+               : [UIColor colorWithRed:0x62 / 255.0 green:0x68 / 255.0 blue:0x72 / 255.0 alpha:1.0];
     UIColor *brandBlue = [UIColor colorWithRed:0x00 / 255.0
                                          green:0x92 / 255.0
                                           blue:0xFF / 255.0
@@ -1026,6 +1077,10 @@ static AFFusionSession *AFActiveSession;
     model.navColor = bgColor;
     model.navTitle = [[NSAttributedString alloc] initWithString:@""];
     model.navBackImage = AFCloseIconImage(textPrimary);
+    // Smooth opacity fade instead of harsh bottom slide-up, matching Flutter's calm transition.
+    model.animationDuration = 0.20;
+    model.entryAnimation = AFFadeAnimation(0.0, 1.0, 0.20);
+    model.exitAnimation = AFFadeAnimation(1.0, 0.0, 0.18);
     if (@available(iOS 13.0, *)) {
       model.preferredStatusBarStyle =
           isDark ? UIStatusBarStyleLightContent : UIStatusBarStyleDarkContent;
@@ -1041,9 +1096,9 @@ static AFFusionSession *AFActiveSession;
     model.numberFont = [UIFont monospacedDigitSystemFontOfSize:28 weight:UIFontWeightBold];
     model.numberFrameBlock = ^CGRect(CGSize screen, CGSize parent, CGRect frame) {
       // Full-screen contentView starts below the navigation bar (~98pt on notched iPhones);
-      // anchor at 0.27 of parent height so the whole block (greeting -> number -> CTA ->
-      // secondary links -> privacy agreement) sits cleanly centered inside visible bounds.
-      CGFloat numberY = MAX(176, parent.height * 0.27);
+      // anchor at 0.30 of parent height (min 204pt) so hero badge + greeting + number + CTA +
+      // secondary links + privacy row sit balanced in the visible screen center.
+      CGFloat numberY = MAX(204, parent.height * 0.30);
       return CGRectMake((parent.width - frame.size.width) / 2.0, numberY, frame.size.width,
                         MAX(36, frame.size.height));
     };
@@ -1077,7 +1132,7 @@ static AFFusionSession *AFActiveSession;
       [model.otherLoginButton setTitleColor:brandBlue forState:UIControlStateNormal];
       model.otherLoginButton.titleLabel.font = entryFont;
       model.otherLoginButtonFrameBlock = ^CGRect(CGSize screen, CGSize parent, CGRect frame) {
-        CGFloat numberY = MAX(176, parent.height * 0.27);
+        CGFloat numberY = MAX(204, parent.height * 0.30);
         CGFloat startX =
             (parent.width - totalEntriesWidth) / 2.0 + (hasAlternate ? altWidth + entryGap : 0);
         return CGRectMake(startX, numberY + 132, switchWidth, 40);
@@ -1094,7 +1149,7 @@ static AFFusionSession *AFActiveSession;
               NSForegroundColorAttributeName : UIColor.whiteColor
             }];
     model.loginBtnFrameBlock = ^CGRect(CGSize screen, CGSize parent, CGRect frame) {
-      CGFloat numberY = MAX(176, parent.height * 0.27);
+      CGFloat numberY = MAX(204, parent.height * 0.30);
       CGFloat margin = 26;
       CGFloat width = MIN(420, MAX(240, parent.width - margin * 2));
       return CGRectMake((parent.width - width) / 2.0, numberY + 66, width, 52);
@@ -1120,7 +1175,7 @@ static AFFusionSession *AFActiveSession;
     model.privacyFrameBlock = ^CGRect(CGSize screen, CGSize parent, CGRect frame) {
       CGFloat margin = 26;
       CGFloat width = MIN(420, MAX(240, parent.width - margin * 2));
-      CGFloat numberY = MAX(176, parent.height * 0.27);
+      CGFloat numberY = MAX(204, parent.height * 0.30);
       CGFloat height = MAX(64, frame.size.height);
       CGFloat preferredY = numberY + (entryCount > 0 ? 194 : 144);
       CGFloat maxSafeY = MAX(0, parent.height - height - 120);
@@ -1160,7 +1215,7 @@ static AFFusionSession *AFActiveSession;
                                           }];
       model.changeBtnIsHidden = NO;
       model.changeBtnFrameBlock = ^CGRect(CGSize screen, CGSize parent, CGRect frame) {
-        CGFloat numberY = MAX(176, parent.height * 0.27);
+        CGFloat numberY = MAX(204, parent.height * 0.30);
         CGFloat startX = (parent.width - totalEntriesWidth) / 2.0;
         return CGRectMake(startX, numberY + 132, altWidth, 40);
       };
@@ -1168,12 +1223,17 @@ static AFFusionSession *AFActiveSession;
       model.changeBtnIsHidden = YES;
     }
 
+    UIImageView *heroBadge =
+        [[UIImageView alloc] initWithImage:AFPhoneHeroBadgeImage(isDark, brandBlue)];
+    heroBadge.contentMode = UIViewContentModeScaleAspectFit;
+    heroBadge.userInteractionEnabled = NO;
+
     UILabel *greetingLabel = nil;
     UILabel *subtitleLabel = nil;
     if (self.greeting.length > 0) {
       greetingLabel = [[UILabel alloc] init];
       greetingLabel.text = self.greeting;
-      greetingLabel.font = [UIFont systemFontOfSize:24 weight:UIFontWeightBold];
+      greetingLabel.font = [UIFont systemFontOfSize:23 weight:UIFontWeightBold];
       greetingLabel.textColor = textPrimary;
       greetingLabel.textAlignment = NSTextAlignmentCenter;
       greetingLabel.numberOfLines = 1;
@@ -1212,6 +1272,7 @@ static AFFusionSession *AFActiveSession;
     }
 
     model.customViewBlock = ^(UIView *parent) {
+      [parent addSubview:heroBadge];
       if (greetingLabel)
         [parent addSubview:greetingLabel];
       if (subtitleLabel)
@@ -1229,9 +1290,15 @@ static AFFusionSession *AFActiveSession;
           CGFloat margin = 26;
           CGFloat contentWidth = content.size.width;
           if (greetingLabel && subtitleLabel) {
-            CGFloat subY = MAX(CGRectGetMaxY(nav) + 32, CGRectGetMinY(number) - 44);
+            CGFloat subY = MAX(CGRectGetMaxY(nav) + 110, CGRectGetMinY(number) - 42);
+            CGFloat greetingY = subY - 34;
+            CGFloat badgeY = MAX(CGRectGetMaxY(nav) + 12, greetingY - 80);
+            heroBadge.frame = CGRectMake((contentWidth - 64) / 2.0, badgeY, 64, 64);
+            greetingLabel.frame = CGRectMake(margin, greetingY, contentWidth - margin * 2, 30);
             subtitleLabel.frame = CGRectMake(margin, subY, contentWidth - margin * 2, 20);
-            greetingLabel.frame = CGRectMake(margin, subY - 36, contentWidth - margin * 2, 32);
+          } else {
+            CGFloat badgeY = MAX(CGRectGetMaxY(nav) + 20, CGRectGetMinY(number) - 88);
+            heroBadge.frame = CGRectMake((contentWidth - 64) / 2.0, badgeY, 64, 64);
           }
           CGFloat entryY = CGRectGetMaxY(login) + 14;
           CGFloat rowStartX = (contentWidth - totalEntriesWidth) / 2.0;

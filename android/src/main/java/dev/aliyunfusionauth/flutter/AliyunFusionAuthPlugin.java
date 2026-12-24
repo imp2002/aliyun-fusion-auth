@@ -97,6 +97,11 @@ public final class AliyunFusionAuthPlugin
         boolean startWithSms;
         boolean allowSmsFallback = true;
         Boolean darkMode;
+        boolean retainNumberPage;
+        boolean numberPageRetained;
+        View loadingShield;
+        View loadingButton;
+        View vendorLoginButton;
         boolean originalReplied;
         boolean smsReady;
         boolean smsHandoffScheduled;
@@ -289,6 +294,8 @@ public final class AliyunFusionAuthPlugin
         boolean allowSmsFallback = !Boolean.FALSE.equals(allowSmsFallbackValue);
         Object darkModeValue = call.argument("darkMode");
         Boolean darkMode = darkModeValue instanceof Boolean ? (Boolean) darkModeValue : null;
+        Object retainValue = call.argument("retainNumberPage");
+        boolean retainNumberPage = Boolean.TRUE.equals(retainValue);
         if (authToken.isEmpty() || schemeCode.isEmpty() || appName.isEmpty() || termsTitle.isEmpty()
                 || privacyTitle.isEmpty() || !isHttpsUrl(termsUrl) || !isHttpsUrl(privacyUrl)
                 || (alternateLoginValue != null
@@ -296,6 +303,8 @@ public final class AliyunFusionAuthPlugin
                                 || alternateLoginLabel.isEmpty()))
                 || (allowSmsFallbackValue != null && !(allowSmsFallbackValue instanceof Boolean))
                 || (darkModeValue != null && !(darkModeValue instanceof Boolean))
+                || (retainValue != null && !(retainValue instanceof Boolean))
+                || (retainNumberPage && !"100001".equals(sceneId))
                 || (Boolean.TRUE.equals(call.argument("appSms"))
                         && !("100001".equals(sceneId) || "100003".equals(sceneId)))
                 || (Boolean.TRUE.equals(call.argument("startWithSms"))
@@ -322,6 +331,7 @@ public final class AliyunFusionAuthPlugin
         current.startWithSms = current.appSms && Boolean.TRUE.equals(call.argument("startWithSms"));
         current.allowSmsFallback = allowSmsFallback;
         current.darkMode = darkMode;
+        current.retainNumberPage = retainNumberPage;
         current.stageRequestId = argument(call, "stageRequestId");
         session = current;
         activeSession = current;
@@ -375,7 +385,9 @@ public final class AliyunFusionAuthPlugin
                 // Never block an SDK callback waiting for Dart/network. A fresh request
                 // obtains a new short-lived server token and constructs a new session.
                 main.post(() -> {
-                    fail(current, "token_expired", "认证凭证已过期，请重新发起认证", null);
+                    if (session == current && !current.numberPageRetained) {
+                        fail(current, "token_expired", "认证凭证已过期，请重新发起认证", null);
+                    }
                 });
                 return new AlicomFusionAuthToken();
             }
@@ -404,14 +416,16 @@ public final class AliyunFusionAuthPlugin
             public void onSDKTokenAuthFailure(
                     AlicomFusionAuthToken token, AlicomFusionEvent event) {
                 main.post(() -> {
-                    fail(current, "token_auth_failed", "认证凭证校验失败，请重新发起认证", event);
+                    if (session == current && !current.numberPageRetained) {
+                        fail(current, "token_auth_failed", "认证凭证校验失败，请重新发起认证", event);
+                    }
                 });
             }
 
             @Override
             public void onVerifySuccess(String token, String nodeName, AlicomFusionEvent event) {
                 main.post(() -> {
-                    if (session != current)
+                    if (session != current || current.numberPageRetained)
                         return;
                     if (current.smsReady) {
                         if ("verify".equals(current.smsOperation)) {
@@ -424,6 +438,18 @@ public final class AliyunFusionAuthPlugin
                     }
                     if (TextUtils.isEmpty(token)) {
                         fail(current, "invalid_result", "未取得手机号认证结果，请重试", event);
+                    } else if (current.retainNumberPage && "100001".equals(current.sceneId)) {
+                        current.numberPageRetained = true;
+                        setNumberPageAuthorizing(current, true);
+                        Map<String, Object> payload = new HashMap<>();
+                        payload.put("verifyToken", token);
+                        payload.put("numberPageRetained", Boolean.TRUE);
+                        notifyStage(current, "authorizing", () -> {
+                            if (session == current && !current.originalReplied) {
+                                current.originalReplied = true;
+                                current.result.success(payload);
+                            }
+                        });
                     } else {
                         release(current);
                         if (!current.originalReplied) {
@@ -448,8 +474,9 @@ public final class AliyunFusionAuthPlugin
             @Override
             public void onVerifyFailed(AlicomFusionEvent event, String nodeName) {
                 main.post(() -> {
-                    if (session != current)
+                    if (session != current || current.numberPageRetained)
                         return;
+                    setNumberPageAuthorizing(current, false);
                     if (isCancellation(current, event)) {
                         fail(current, "cancelled", "已取消手机号认证", event);
                         return;
@@ -475,6 +502,8 @@ public final class AliyunFusionAuthPlugin
             @Override
             public void onTemplateFinish(AlicomFusionEvent event) {
                 main.post(() -> {
+                    if (session != current || current.numberPageRetained)
+                        return;
                     boolean cancelled = isCancellation(current, event);
                     fail(current, cancelled ? "cancelled" : "verification_failed",
                             cancelled ? "已取消手机号认证" : "手机号认证未完成，请重新发起认证",
@@ -487,7 +516,7 @@ public final class AliyunFusionAuthPlugin
                 // Dispatch outside the SDK event notification to avoid reentrant SDK
                 // calls. Switching to another number (410009) is not cancellation.
                 main.post(() -> {
-                    if (session != current || event == null)
+                    if (session != current || event == null || current.numberPageRetained)
                         return;
                     if (current.smsReady && "send".equals(current.smsOperation)
                             && "500007".equals(event.getErrorCode())) {
@@ -619,7 +648,7 @@ public final class AliyunFusionAuthPlugin
     // position is computed from the screen height before the page is created
     // (see numberPageLayout); the overlay then follows the vendor views'
     // measured bounds (see alignOverlay).
-    private static final int BLOCK_TOP_ABOVE_NUMBER_DP = 112;
+    private static final int BLOCK_TOP_ABOVE_NUMBER_DP = 136;
     private static final int LOGIN_BELOW_NUMBER_DP = 58;
     private static final int LOGIN_HEIGHT_DP = 52;
     private static final int OTHER_BELOW_LOGIN_DP = 14;
@@ -695,14 +724,17 @@ public final class AliyunFusionAuthPlugin
         boolean isDark = isDarkMode(viewContext, current);
         int backgroundColor = isDark ? 0xFF111214 : 0xFFFFFFFF;
         int surfaceColor = isDark ? 0xFF1C1E22 : 0xFFFFFFFF;
-        int numberColor = isDark ? 0xFFF6F6F6 : 0xFF17191D;
-        int privacyTextColor = isDark ? 0xFFA1A7B3 : 0xFF68707D;
+        int numberColor = isDark ? 0xFFF5F5F7 : 0xFF17191D;
+        int privacyTextColor = isDark ? 0xFFB6BBC4 : 0xFF626872;
         int primaryColor = 0xFF0092FF;
 
         boolean isLoginScene = "100001".equals(current.sceneId);
         model.setExpandAuthPageCheckedScope(true);
         model.getBuilder()
                 .setNavHidden(true)
+                .setAuthPageActIn("aliyun_fusion_auth_fade_in", "aliyun_fusion_auth_fade_out")
+                .setAuthPageActOut("aliyun_fusion_auth_fade_in", "aliyun_fusion_auth_fade_out")
+                .setHiddenLoading(current.retainNumberPage)
                 .setStatusBarColor(backgroundColor)
                 // Light status-bar icons are requested when the background is dark;
                 // setLightColor(true) turns on dark icons for light backgrounds.
@@ -909,20 +941,57 @@ public final class AliyunFusionAuthPlugin
             }
         });
 
+        current.loadingShield = root.findViewById(R.id.aliyun_fusion_auth_loading_shield);
+        current.loadingButton = root.findViewById(R.id.aliyun_fusion_auth_loading_button);
+        if (current.loadingButton != null) {
+            current.loadingButton.setBackground(loginButtonBackground());
+        }
+
         View closeButton = root.findViewById(R.id.aliyun_fusion_auth_close);
         if (closeButton != null) {
             closeButton.setOnClickListener(
-                    ignored -> fail(current, "cancelled", "已取消手机号认证", null));
+                    ignored -> {
+                        if (session == current && !current.numberPageRetained) {
+                            fail(current, "cancelled", "已取消手机号认证", null);
+                        }
+                    });
+        }
+    }
+
+    private void setNumberPageAuthorizing(Session current, boolean authorizing) {
+        if (current.loadingShield == null)
+            return;
+        float density = current.loadingShield.getResources().getDisplayMetrics().density;
+        current.loadingShield.setElevation(authorizing ? 24f * density : 0f);
+        current.loadingShield.setVisibility(authorizing ? View.VISIBLE : View.GONE);
+        if (current.vendorLoginButton != null) {
+            current.vendorLoginButton.setVisibility(authorizing ? View.INVISIBLE : View.VISIBLE);
+        }
+        if (authorizing) {
+            current.loadingShield.bringToFront();
         }
     }
 
     private static void applyOverlayTheme(View root, boolean isDark) {
+        float density = root.getResources().getDisplayMetrics().density;
         int backgroundColor = isDark ? 0xFF111214 : 0xFFFFFFFF;
-        int textPrimary = isDark ? 0xFFF6F6F6 : 0xFF17191D;
-        int textSecondary = isDark ? 0xFF8F96A3 : 0xFF8A92A0;
+        int textPrimary = isDark ? 0xFFF5F5F7 : 0xFF17191D;
+        int textSecondary = isDark ? 0xFFB6BBC4 : 0xFF626872;
         int dividerColor = isDark ? 0x33FFFFFF : 0x2617191D;
 
         root.setBackgroundColor(backgroundColor);
+        View phoneBadge = root.findViewById(R.id.aliyun_fusion_auth_phone_badge);
+        if (phoneBadge != null) {
+            GradientDrawable badgeBg = new GradientDrawable(
+                    GradientDrawable.Orientation.TL_BR,
+                    new int[] {
+                        isDark ? 0x3D0092FF : 0x260092FF,
+                        isDark ? 0x1A0092FF : 0x0F0092FF,
+                    });
+            badgeBg.setCornerRadius(20f * density);
+            badgeBg.setStroke(Math.max(1, Math.round(density)), isDark ? 0x3D0092FF : 0x240092FF);
+            phoneBadge.setBackground(badgeBg);
+        }
         ImageView closeButton = root.findViewById(R.id.aliyun_fusion_auth_close);
         if (closeButton != null) {
             closeButton.setColorFilter(textPrimary);
@@ -1010,11 +1079,16 @@ public final class AliyunFusionAuthPlugin
         }
 
         View login = page.findViewById(com.alicom.fusion.auth.R.id.authsdk_login_view);
-        int loginBottom = login != null && login.getHeight() > 0
-                ? vendorTop(
-                          page, com.alicom.fusion.auth.R.id.authsdk_login_view, rootLocation[1], 0)
-                        + login.getHeight()
-                : bodyTop + Math.round((layout.loginOffsetDp + LOGIN_HEIGHT_DP) * density);
+        if (login != null) {
+            current.vendorLoginButton = login;
+        }
+        int loginTop = login != null && login.getHeight() > 0
+                ? vendorTop(page, com.alicom.fusion.auth.R.id.authsdk_login_view, rootLocation[1], 0)
+                : bodyTop + Math.round(layout.loginOffsetDp * density);
+        int loginHeight = login != null && login.getHeight() > 0
+                ? login.getHeight()
+                : Math.round(LOGIN_HEIGHT_DP * density);
+        int loginBottom = loginTop + loginHeight;
 
         if (loginBottom != state.lastLoginBottom) {
             state.lastLoginBottom = loginBottom;
@@ -1022,6 +1096,14 @@ public final class AliyunFusionAuthPlugin
             if (secondaryRow != null && secondaryRow.getVisibility() == View.VISIBLE) {
                 placeOverlayView(
                         secondaryRow, loginBottom + Math.round(OTHER_BELOW_LOGIN_DP * density));
+            }
+            if (current.loadingButton != null) {
+                ViewGroup.LayoutParams lp = current.loadingButton.getLayoutParams();
+                if (lp != null && lp.height != loginHeight) {
+                    lp.height = loginHeight;
+                    current.loadingButton.setLayoutParams(lp);
+                }
+                current.loadingButton.setTranslationY(loginTop - current.loadingButton.getTop());
             }
         }
     }
@@ -1339,6 +1421,10 @@ public final class AliyunFusionAuthPlugin
         current.smsActivity = null;
         current.smsView = null;
         current.smsSessionId = null;
+        current.loadingShield = null;
+        current.loadingButton = null;
+        current.vendorLoginButton = null;
+        current.numberPageRetained = false;
         if (activeSession == current)
             activeSession = null;
     }

@@ -34,7 +34,7 @@ AFNumberPageLoading *AFConfigureNumberPageLoading(AlicomFusionNumberAuthModel *m
   loading.button = [[UIImageView alloc] initWithImage:model.loginBtnBgImgs.firstObject];
   loading.button.backgroundColor =
       loading.button.image ? UIColor.clearColor : UIColor.systemBlueColor;
-  loading.button.layer.cornerRadius = 8;
+  loading.button.layer.cornerRadius = 14;
   loading.button.clipsToBounds = YES;
   loading.spinner = [[UIActivityIndicatorView alloc]
       initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
@@ -45,7 +45,7 @@ AFNumberPageLoading *AFConfigureNumberPageLoading(AlicomFusionNumberAuthModel *m
   label.font =
       attributes[NSFontAttributeName] ?: [UIFont systemFontOfSize:16 weight:UIFontWeightSemibold];
   label.textColor = attributes[NSForegroundColorAttributeName] ?: UIColor.whiteColor;
-  label.text = @"登录中";
+  label.text = @"登录中…";
   UIStackView *content = [[UIStackView alloc] initWithArrangedSubviews:@[ loading.spinner, label ]];
   content.spacing = 10;
   content.alignment = UIStackViewAlignmentCenter;
