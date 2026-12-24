@@ -22,6 +22,8 @@ class AliyunFusionAuth {
   static String? get smsSessionId => _smsSessionId;
   static String? _sessionId;
   static String? get sessionId => _sessionId;
+  static bool get hasActiveSession =>
+      _authenticating || _smsSessionId != null || _numberPageRetained;
 
   /// Whether the current native bridge can host the vendor UI in Flutter.
   /// This is a capability check only; it does not initialize authentication.
@@ -152,6 +154,8 @@ class AliyunFusionAuth {
           if (config.deferConsentToNative) 'deferConsentToNative': true,
           if (config.appSms) 'appSms': true,
           if (config.startWithSms) 'startWithSms': true,
+          if (!config.allowSmsFallback) 'allowSmsFallback': false,
+          if (config.darkMode != null) 'darkMode': config.darkMode,
           if (config.phoneNumber != null) 'phoneNumber': config.phoneNumber,
           if (config.alternateLoginLabel != null)
             'alternateLoginLabel': config.alternateLoginLabel,
@@ -250,6 +254,7 @@ class AliyunFusionAuth {
     await _channel.invokeMethod<void>('cancel');
     _smsSessionId = null;
     _numberPageRetained = false;
+    if (!_authenticating) _sessionId = null;
   }
 
   /// Send through the current fusion SDK session. Completion means SDK send
@@ -339,6 +344,8 @@ class AliyunFusionAuth {
                 config.loginCard != null) &&
             config.scene != FusionAuthScene.login) ||
         (config.startWithSms && !config.appSms) ||
+        (!config.allowSmsFallback &&
+            (config.startWithSms || config.phoneInputLabel != null)) ||
         (config.retainNumberPage && config.scene != FusionAuthScene.login) ||
         (config.deferConsentToNative &&
             config.scene != FusionAuthScene.login) ||

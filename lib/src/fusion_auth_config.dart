@@ -53,6 +53,16 @@ class FusionAuthConfig {
   /// Start at the configured SMS fallback instead of offering the local number.
   final bool startWithSms;
 
+  /// Allow carrier number verification failures or switch actions to advance to
+  /// SMS verification. When false, number verification failures terminate
+  /// immediately with `one_click_unavailable` and switch-to-SMS entries are
+  /// rejected/hidden.
+  final bool allowSmsFallback;
+
+  /// Optional explicit dark-mode override for native UI (`true` = dark,
+  /// `false` = light, `null` = follow system configuration).
+  final bool? darkMode;
+
   /// Optional login/registration prefill; required for password resets.
   ///
   /// Your server must compare the verified number with the intended target.
@@ -98,6 +108,8 @@ class FusionAuthConfig {
     this.deferConsentToNative = false,
     this.appSms = false,
     this.startWithSms = false,
+    this.allowSmsFallback = true,
+    this.darkMode,
     this.scene = FusionAuthScene.login,
     this.phoneNumber,
     this.alternateLoginLabel,

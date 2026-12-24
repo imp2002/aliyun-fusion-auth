@@ -555,6 +555,62 @@ void main() {
     });
   }
 
+  test('allowSmsFallback=false rejects sms entries and forwards flags',
+      () async {
+    final calls = <MethodCall>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      return {'verifyToken': 'proof-no-sms'};
+    });
+
+    await expectLater(
+      AliyunFusionAuth.authenticate(FusionAuthConfig(
+        authToken: 'test-auth-token',
+        schemeCode: 'FA000000000000000001',
+        appName: '向北App',
+        termsUrl: Uri.parse('https://northward.zone/terms'),
+        privacyUrl: Uri.parse('https://northward.zone/privacy'),
+        privacyAccepted: true,
+        allowSmsFallback: false,
+        phoneInputLabel: '换号',
+      )),
+      throwsA(errorCode('invalid_arguments')),
+    );
+    await expectLater(
+      AliyunFusionAuth.authenticate(FusionAuthConfig(
+        authToken: 'test-auth-token',
+        schemeCode: 'FA000000000000000001',
+        appName: '向北App',
+        termsUrl: Uri.parse('https://northward.zone/terms'),
+        privacyUrl: Uri.parse('https://northward.zone/privacy'),
+        privacyAccepted: true,
+        appSms: true,
+        startWithSms: true,
+        allowSmsFallback: false,
+      )),
+      throwsA(errorCode('invalid_arguments')),
+    );
+    expect(calls, isEmpty);
+
+    final result = await AliyunFusionAuth.authenticate(FusionAuthConfig(
+      authToken: 'test-auth-token',
+      schemeCode: 'FA000000000000000001',
+      appName: '向北App',
+      termsUrl: Uri.parse('https://northward.zone/terms'),
+      privacyUrl: Uri.parse('https://northward.zone/privacy'),
+      privacyAccepted: true,
+      allowSmsFallback: false,
+      darkMode: true,
+      alternateLoginLabel: '密码登录',
+    ));
+    expect(result.verifyToken, 'proof-no-sms');
+    final args = calls.single.arguments as Map;
+    expect(args['allowSmsFallback'], false);
+    expect(args['darkMode'], true);
+    expect(args.containsKey('phoneInputLabel'), isFalse);
+    expect(args['alternateLoginLabel'], '密码登录');
+  });
+
   test('string representations do not expose authentication tokens', () {
     expect(config().toString(), isNot(contains('test-auth-token')));
     expect(const FusionAuthResult(verifyToken: 'secret-proof').toString(),

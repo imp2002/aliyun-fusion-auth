@@ -45,7 +45,8 @@ static UIViewController *AFTopController(UIViewController *controller) {
 
 // Wait on UIKit's actual transition/dismissal completion; elapsed time is not
 // evidence that the previous authentication UI has disappeared.
-static void AFDismissOwnedController(UIViewController *controller, void (^completion)(BOOL)) {
+static void AFDismissOwnedControllerWithRetries(UIViewController *controller, NSInteger retriesLeft,
+                                                void (^completion)(BOOL)) {
   if (!controller) {
     completion(YES);
     return;
@@ -55,10 +56,26 @@ static void AFDismissOwnedController(UIViewController *controller, void (^comple
     if ([transition
             animateAlongsideTransition:nil
                             completion:^(id<UIViewControllerTransitionCoordinatorContext> context) {
-                              AFDismissOwnedController(controller, completion);
+                              AFDismissOwnedControllerWithRetries(controller, retriesLeft,
+                                                                  completion);
                             }])
       return;
+    if (retriesLeft > 0) {
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(50 * NSEC_PER_MSEC)),
+                     dispatch_get_main_queue(), ^{
+                       AFDismissOwnedControllerWithRetries(controller, retriesLeft - 1, completion);
+                     });
+      return;
+    }
     completion(NO);
+    return;
+  }
+  if (controller.presentedViewController && !controller.presentedViewController.isBeingDismissed) {
+    [controller dismissViewControllerAnimated:NO
+                                   completion:^{
+                                     AFDismissOwnedControllerWithRetries(controller, retriesLeft,
+                                                                         completion);
+                                   }];
     return;
   }
   if (controller.presentingViewController) {
@@ -72,6 +89,55 @@ static void AFDismissOwnedController(UIViewController *controller, void (^comple
   completion(controller.viewIfLoaded.window == nil);
 }
 
+static void AFDismissOwnedController(UIViewController *controller, void (^completion)(BOOL)) {
+  AFDismissOwnedControllerWithRetries(controller, 40, completion);
+}
+
+static UIImage *AFFullScreenButtonImage(UIColor *topColor, UIColor *bottomColor, CGFloat radius) {
+  CGSize size = CGSizeMake(60, 52);
+  UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size];
+  UIImage *image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+    UIBezierPath *path = [UIBezierPath bezierPathWithRoundedRect:(CGRect){CGPointZero, size}
+                                                    cornerRadius:radius];
+    [path addClip];
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    NSArray *colors = @[ (__bridge id)topColor.CGColor, (__bridge id)bottomColor.CGColor ];
+    CGGradientRef gradient = CGGradientCreateWithColors(space, (__bridge CFArrayRef)colors, NULL);
+    CGContextDrawLinearGradient(ctx.CGContext, gradient, CGPointZero,
+                                CGPointMake(size.width, size.height), 0);
+    CGGradientRelease(gradient);
+    CGColorSpaceRelease(space);
+  }];
+  return [image resizableImageWithCapInsets:UIEdgeInsetsMake(radius, radius, radius, radius)];
+}
+
+static UIImage *AFCloseIconImage(UIColor *color) {
+  CGSize size = CGSizeMake(22, 22);
+  UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size];
+  UIImage *image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+    UIBezierPath *path = [UIBezierPath bezierPath];
+    [path moveToPoint:CGPointMake(4, 4)];
+    [path addLineToPoint:CGPointMake(18, 18)];
+    [path moveToPoint:CGPointMake(18, 4)];
+    [path addLineToPoint:CGPointMake(4, 18)];
+    path.lineWidth = 2.0;
+    path.lineCapStyle = kCGLineCapRound;
+    [color setStroke];
+    [path stroke];
+  }];
+  return [image imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
+}
+
+static BOOL AFResolveDarkMode(NSNumber *overrideDarkMode, UIViewController *presenter) {
+  if (overrideDarkMode != nil) {
+    return overrideDarkMode.boolValue;
+  }
+  if (@available(iOS 13.0, *)) {
+    return presenter.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
+  }
+  return NO;
+}
+
 // One delegate per invocation prevents late callbacks from affecting a newer attempt.
 @interface AFFusionSession : NSObject <AlicomFusionAuthDelegate, AlicomFusionAuthUIDelegate>
 @property (nonatomic, strong) AlicomFusionAuthHandler *handler;
@@ -80,6 +146,7 @@ static void AFDismissOwnedController(UIViewController *controller, void (^comple
 @property (nonatomic, copy) NSString *sceneId;
 @property (atomic, copy) NSString *phoneNumber;
 @property (nonatomic, copy) NSString *appName;
+@property (nonatomic, copy) NSString *greeting;
 @property (nonatomic, copy) NSString *termsTitle;
 @property (nonatomic, copy) NSString *termsURL;
 @property (nonatomic, copy) NSString *privacyTitle;
@@ -88,6 +155,8 @@ static void AFDismissOwnedController(UIViewController *controller, void (^comple
 @property (nonatomic, copy) NSString *phoneInputLabel;
 @property (nonatomic, copy) NSString *emailLoginLabel;
 @property (nonatomic, copy) NSDictionary *loginCard;
+@property (nonatomic, assign) BOOL allowSmsFallback;
+@property (nonatomic, strong) NSNumber *darkMode;
 @property (nonatomic) BOOL appSms;
 @property (nonatomic) BOOL startWithSms;
 @property (nonatomic) BOOL smsReady;
@@ -133,6 +202,14 @@ static void AFDismissOwnedController(UIViewController *controller, void (^comple
 static AFFusionSession *AFActiveSession;
 
 @implementation AFFusionSession
+
+- (instancetype)init {
+  self = [super init];
+  if (self) {
+    _allowSmsFallback = YES;
+  }
+  return self;
+}
 
 - (void)snapshotNumberPageWithReply:(FlutterResult)reply {
   UIView *content = self.numberPageLoading.contentView;
@@ -282,9 +359,13 @@ static AFFusionSession *AFActiveSession;
     self.smsSentPhone = nil;
   self.smsRequestedPhone = phone;
   NSUInteger operationId = ++self.smsOperationId;
+  __weak AFFusionSession *weakSelf = self;
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 30 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-    if (!self.finished && self.smsReply && self.smsOperationId == operationId) {
-      [self finish:[self error:@"timeout" message:@"短信认证超时，请重新获取验证码" event:nil]];
+    AFFusionSession *session = weakSelf;
+    if (session && !session.finished && session.smsReply && session.smsOperationId == operationId) {
+      [session finish:[session error:@"timeout"
+                             message:@"短信认证超时，请重新获取验证码"
+                               event:nil]];
     }
   });
   self.phoneNumber = phone;
@@ -643,6 +724,10 @@ static AFFusionSession *AFActiveSession;
         [self
             showMessage:error.resultMsg.length ? error.resultMsg : @"验证码校验失败，请检查后重试"];
       }
+    } else if (!self.allowSmsFallback) {
+      [self finish:[self error:@"one_click_unavailable"
+                       message:@"本机号码一键登录暂不可用"
+                         event:error]];
     } else {
       // No SIM / carrier failure can advance to the server-configured SMS fallback.
       [handler continueSceneWithTemplateId:self.sceneId isSuccess:NO];
@@ -826,7 +911,7 @@ static AFFusionSession *AFActiveSession;
     });
     return;
   }
-  if (self.phoneInputLabel.length) {
+  if (self.allowSmsFallback && self.phoneInputLabel.length) {
     UIButton *change = [UIButton buttonWithType:UIButtonTypeSystem];
     [change setTitle:self.phoneInputLabel forState:UIControlStateNormal];
     // A custom switch button must call the SDK's public action to continue
@@ -835,6 +920,14 @@ static AFFusionSession *AFActiveSession;
                   action:@selector(otherPhoneLogin)
         forControlEvents:UIControlEventTouchUpInside];
     model.otherLoginButton = change;
+  } else {
+    UIButton *hiddenSwitch = [UIButton buttonWithType:UIButtonTypeCustom];
+    hiddenSwitch.hidden = YES;
+    hiddenSwitch.enabled = NO;
+    model.otherLoginButton = hiddenSwitch;
+    model.otherLoginButtonFrameBlock = ^CGRect(CGSize screen, CGSize parent, CGRect frame) {
+      return CGRectZero;
+    };
   }
   if (self.alternateLoginLabel.length) {
     model.changeBtnTitle = [[NSAttributedString alloc] initWithString:self.alternateLoginLabel];
@@ -862,19 +955,258 @@ static AFFusionSession *AFActiveSession;
     [self.loginCardControls.emailButton addTarget:self
                                            action:@selector(chooseEmailLogin)
                                  forControlEvents:UIControlEventTouchUpInside];
-  } else if (self.emailLoginLabel.length) {
-    UIButton *email = [UIButton buttonWithType:UIButtonTypeSystem];
-    [email setTitle:self.emailLoginLabel forState:UIControlStateNormal];
-    [email addTarget:self
-                  action:@selector(chooseEmailLogin)
-        forControlEvents:UIControlEventTouchUpInside];
+  } else {
+    // Full-screen native one-click authorization page: strictly centered on screen width,
+    // obeys app darkMode, supports one-tap agreement confirmation modal and clean pure-blue
+    // secondary entries separated by a thin divider (matching Android & Flutter design).
+    BOOL isDark = AFResolveDarkMode(self.darkMode, self.presenter);
+    UIColor *bgColor = isDark ? [UIColor colorWithRed:0x11 / 255.0
+                                                green:0x12 / 255.0
+                                                 blue:0x14 / 255.0
+                                                alpha:1.0]
+                              : UIColor.whiteColor;
+    UIColor *surfaceColor = isDark ? [UIColor colorWithRed:0x1C / 255.0
+                                                     green:0x1E / 255.0
+                                                      blue:0x22 / 255.0
+                                                     alpha:1.0]
+                                   : UIColor.whiteColor;
+    UIColor *textPrimary =
+        isDark ? [UIColor colorWithRed:0xF6 / 255.0 green:0xF6 / 255.0 blue:0xF6 / 255.0 alpha:1.0]
+               : [UIColor colorWithRed:0x17 / 255.0 green:0x19 / 255.0 blue:0x1D / 255.0 alpha:1.0];
+    UIColor *textSecondary =
+        isDark ? [UIColor colorWithRed:0xA1 / 255.0 green:0xA7 / 255.0 blue:0xB3 / 255.0 alpha:1.0]
+               : [UIColor colorWithRed:0x68 / 255.0 green:0x70 / 255.0 blue:0x7D / 255.0 alpha:1.0];
+    UIColor *brandBlue = [UIColor colorWithRed:0x00 / 255.0
+                                         green:0x92 / 255.0
+                                          blue:0xFF / 255.0
+                                         alpha:1.0];
+    UIColor *brandTop = [UIColor colorWithRed:0x19 / 255.0
+                                        green:0xA0 / 255.0
+                                         blue:0xFF / 255.0
+                                        alpha:1.0];
+    UIColor *brandBottom = [UIColor colorWithRed:0x00 / 255.0
+                                           green:0x84 / 255.0
+                                            blue:0xFF / 255.0
+                                           alpha:1.0];
+    UIColor *dividerColor =
+        isDark ? [UIColor colorWithWhite:1.0 alpha:0.20] : [UIColor colorWithWhite:0.0 alpha:0.15];
+
+    BOOL isLoginScene = [self.sceneId isEqualToString:AlicomFusionTemplateId_100001];
+    model.backgroundColor = bgColor;
+    model.navColor = bgColor;
+    model.navTitle = [[NSAttributedString alloc] initWithString:@""];
+    model.navBackImage = AFCloseIconImage(textPrimary);
+    if (@available(iOS 13.0, *)) {
+      model.preferredStatusBarStyle =
+          isDark ? UIStatusBarStyleLightContent : UIStatusBarStyleDarkContent;
+    }
+    model.logoIsHidden = YES;
+    model.sloganIsHidden = YES;
+    model.nameLabel = [[UILabel alloc] init];
+    model.nameLabel.hidden = YES;
+    model.nameLabelFrameBlock = ^CGRect(CGSize screen, CGSize parent, CGRect frame) {
+      return CGRectZero;
+    };
+    model.numberColor = textPrimary;
+    model.numberFont = [UIFont monospacedDigitSystemFontOfSize:28 weight:UIFontWeightBold];
+    model.numberFrameBlock = ^CGRect(CGSize screen, CGSize parent, CGRect frame) {
+      CGFloat numberY = MAX(220, parent.height * 0.34);
+      return CGRectMake((parent.width - frame.size.width) / 2.0, numberY, frame.size.width,
+                        MAX(36, frame.size.height));
+    };
+
+    // Secondary pure-blue entries row below login button (strictly centered, unified with Android):
+    // [换号 (if allowed) | 密码登录 (if enabled) | 邮箱验证码登录 (if enabled)]
+    UIFont *entryFont = [UIFont systemFontOfSize:13.5 weight:UIFontWeightMedium];
+    BOOL showSwitch = self.allowSmsFallback && self.phoneInputLabel.length > 0;
+    BOOL hasAlternate = self.alternateLoginLabel.length > 0;
+    BOOL hasEmail = self.emailLoginLabel.length > 0;
+    CGFloat entryGap = 24;
+    CGFloat switchWidth =
+        showSwitch
+            ? ceil([self.phoneInputLabel sizeWithAttributes:@{NSFontAttributeName : entryFont}]
+                       .width)
+            : 0;
+    CGFloat altWidth =
+        hasAlternate
+            ? ceil([self.alternateLoginLabel sizeWithAttributes:@{NSFontAttributeName : entryFont}]
+                       .width)
+            : 0;
+    CGFloat emailWidth =
+        hasEmail ? ceil([self.emailLoginLabel sizeWithAttributes:@{NSFontAttributeName : entryFont}]
+                            .width)
+                 : 0;
+    NSInteger entryCount = (showSwitch ? 1 : 0) + (hasAlternate ? 1 : 0) + (hasEmail ? 1 : 0);
+    CGFloat totalEntriesWidth =
+        switchWidth + altWidth + emailWidth + (entryCount > 1 ? (entryCount - 1) * entryGap : 0);
+
+    if (showSwitch && model.otherLoginButton) {
+      [model.otherLoginButton setTitleColor:brandBlue forState:UIControlStateNormal];
+      model.otherLoginButton.titleLabel.font = entryFont;
+      model.otherLoginButtonFrameBlock = ^CGRect(CGSize screen, CGSize parent, CGRect frame) {
+        CGFloat numberY = MAX(220, parent.height * 0.34);
+        CGFloat startX = (parent.width - totalEntriesWidth) / 2.0;
+        return CGRectMake(startX, numberY + 132, switchWidth, 40);
+      };
+    }
+
+    UIImage *btnNormal = AFFullScreenButtonImage(brandTop, brandBottom, 14);
+    UIImage *btnPressed = AFFullScreenButtonImage(brandBottom, brandBottom, 14);
+    model.loginBtnBgImgs = @[ btnNormal, btnPressed, btnNormal ];
+    model.loginBtnText = [[NSAttributedString alloc]
+        initWithString:isLoginScene ? @"本机号码一键登录" : @"本机号码一键认证"
+            attributes:@{
+              NSFontAttributeName : [UIFont systemFontOfSize:16 weight:UIFontWeightSemibold],
+              NSForegroundColorAttributeName : UIColor.whiteColor
+            }];
+    model.loginBtnFrameBlock = ^CGRect(CGSize screen, CGSize parent, CGRect frame) {
+      CGFloat numberY = MAX(220, parent.height * 0.34);
+      CGFloat margin = 26;
+      CGFloat width = MIN(420, MAX(240, parent.width - margin * 2));
+      return CGRectMake((parent.width - width) / 2.0, numberY + 66, width, 52);
+    };
+
+    // One-tap native agreement confirmation modal on iOS.
+    model.expandAuthPageCheckedScope = YES;
+    model.privacyColors = @[ textSecondary, brandBlue ];
+    model.privacyOperatorColor = brandBlue;
+    model.privacyOneColor = brandBlue;
+    model.privacyTwoColor = brandBlue;
+    model.privacyAlignment = NSTextAlignmentLeft;
+    model.privacyFont = [UIFont systemFontOfSize:13 weight:UIFontWeightRegular];
+    model.checkBoxWH = 18;
+    model.privacyFrameBlock = ^CGRect(CGSize screen, CGSize parent, CGRect frame) {
+      CGFloat margin = 26;
+      CGFloat width = MIN(420, MAX(240, parent.width - margin * 2));
+      CGFloat height = MAX(56, frame.size.height);
+      return CGRectMake((parent.width - width) / 2.0,
+                        MAX(parent.height - height - 44, MAX(220, parent.height * 0.34) + 210),
+                        width, height);
+    };
+    model.privacyAlertIsNeedShow = YES;
+    model.privacyAlertIsNeedAutoLogin = YES;
+    model.privacyAlertCornerRadiusArray = @[ @20, @20, @20, @20 ];
+    model.privacyAlertBackgroundColor = surfaceColor;
+    model.privacyAlertTitleBackgroundColor = surfaceColor;
+    model.privacyAlertContentBackgroundColor = surfaceColor;
+    model.privacyAlertTitleContent = @"服务协议与隐私保护";
+    model.privacyAlertTitleColor = textPrimary;
+    model.privacyAlertTitleFont = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
+    model.privacyAlertTitleAlignment = NSTextAlignmentCenter;
+    model.privacyAlertPreText = @"请先阅读并同意";
+    model.privacyAlertSufText =
+        isLoginScene ? @"，同意后将使用本机号码一键登录" : @"，同意后将验证本机号码";
+    model.privacyAlertContentFont = [UIFont systemFontOfSize:14 weight:UIFontWeightRegular];
+    model.privacyAlertContentColors = @[ textSecondary, brandBlue ];
+    model.privacyAlertOperatorColor = brandBlue;
+    model.privacyAlertOneColor = brandBlue;
+    model.privacyAlertTwoColor = brandBlue;
+    model.privacyAlertContentAlignment = NSTextAlignmentCenter;
+    model.privacyAlertBtnContent = isLoginScene ? @"同意并登录" : @"同意并认证";
+    model.privacyAlertBtnBackgroundImages = @[ btnNormal, btnPressed ];
+    model.privacyAlertButtonTextColors = @[ UIColor.whiteColor, UIColor.whiteColor ];
+    model.privacyAlertButtonFont = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
+
+    if (hasAlternate) {
+      model.changeBtnTitle =
+          [[NSAttributedString alloc] initWithString:self.alternateLoginLabel
+                                          attributes:@{
+                                            NSFontAttributeName : entryFont,
+                                            NSForegroundColorAttributeName : brandBlue
+                                          }];
+      model.changeBtnIsHidden = NO;
+      model.changeBtnFrameBlock = ^CGRect(CGSize screen, CGSize parent, CGRect frame) {
+        CGFloat numberY = MAX(220, parent.height * 0.34);
+        CGFloat startX =
+            (parent.width - totalEntriesWidth) / 2.0 + (showSwitch ? switchWidth + entryGap : 0);
+        return CGRectMake(startX, numberY + 132, altWidth, 40);
+      };
+    } else {
+      model.changeBtnIsHidden = YES;
+    }
+
+    UILabel *greetingLabel = nil;
+    UILabel *subtitleLabel = nil;
+    if (self.greeting.length > 0) {
+      greetingLabel = [[UILabel alloc] init];
+      greetingLabel.text = self.greeting;
+      greetingLabel.font = [UIFont systemFontOfSize:24 weight:UIFontWeightBold];
+      greetingLabel.textColor = textPrimary;
+      greetingLabel.textAlignment = NSTextAlignmentCenter;
+      greetingLabel.numberOfLines = 1;
+      greetingLabel.adjustsFontSizeToFitWidth = YES;
+      greetingLabel.minimumScaleFactor = 0.8;
+
+      subtitleLabel = [[UILabel alloc] init];
+      subtitleLabel.text =
+          isLoginScene ? @"本机号码一键认证 · 未注册将自动创建账号" : @"本机号码安全认证";
+      subtitleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightRegular];
+      subtitleLabel.textColor = textSecondary;
+      subtitleLabel.textAlignment = NSTextAlignmentCenter;
+    }
+
+    UIButton *emailBtn = nil;
+    UIView *divider1 = nil;
+    UIView *divider2 = nil;
+    if (hasEmail) {
+      emailBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+      [emailBtn setTitle:self.emailLoginLabel forState:UIControlStateNormal];
+      [emailBtn setTitleColor:brandBlue forState:UIControlStateNormal];
+      emailBtn.titleLabel.font = entryFont;
+      [emailBtn addTarget:self
+                    action:@selector(chooseEmailLogin)
+          forControlEvents:UIControlEventTouchUpInside];
+    }
+    if (showSwitch && (hasAlternate || hasEmail)) {
+      divider1 = [[UIView alloc] init];
+      divider1.backgroundColor = dividerColor;
+      divider1.userInteractionEnabled = NO;
+    }
+    if (hasAlternate && hasEmail) {
+      divider2 = [[UIView alloc] init];
+      divider2.backgroundColor = dividerColor;
+      divider2.userInteractionEnabled = NO;
+    }
+
     model.customViewBlock = ^(UIView *parent) {
-      [parent addSubview:email];
+      if (greetingLabel)
+        [parent addSubview:greetingLabel];
+      if (subtitleLabel)
+        [parent addSubview:subtitleLabel];
+      if (divider1)
+        [parent addSubview:divider1];
+      if (divider2)
+        [parent addSubview:divider2];
+      if (emailBtn)
+        [parent addSubview:emailBtn];
     };
     model.customViewLayoutBlock =
         ^(CGSize screen, CGRect content, CGRect name, CGRect other, CGRect nav, CGRect title,
           CGRect logo, CGRect slogan, CGRect number, CGRect login, CGRect change, CGRect privacy) {
-          email.frame = CGRectMake(MAX(16, content.size.width - 156), CGRectGetMaxY(nav), 140, 44);
+          CGFloat margin = 26;
+          CGFloat contentWidth = content.size.width;
+          if (greetingLabel && subtitleLabel) {
+            CGFloat subY = MAX(CGRectGetMaxY(nav) + 46, CGRectGetMinY(number) - 44);
+            subtitleLabel.frame = CGRectMake(margin, subY, contentWidth - margin * 2, 20);
+            greetingLabel.frame = CGRectMake(margin, subY - 36, contentWidth - margin * 2, 32);
+          }
+          CGFloat entryY = CGRectGetMaxY(login) + 14;
+          CGFloat rowStartX = (contentWidth - totalEntriesWidth) / 2.0;
+          CGFloat rowMidY = entryY + 20;
+          if (divider1) {
+            CGFloat div1X = rowStartX + switchWidth + (entryGap - 1) / 2.0;
+            divider1.frame = CGRectMake(div1X, rowMidY - 6.5, 1, 13);
+          }
+          if (divider2) {
+            CGFloat altEndX = rowStartX + (showSwitch ? switchWidth + entryGap : 0) + altWidth;
+            CGFloat div2X = altEndX + (entryGap - 1) / 2.0;
+            divider2.frame = CGRectMake(div2X, rowMidY - 6.5, 1, 13);
+          }
+          if (emailBtn) {
+            CGFloat emailStartX = rowStartX + (showSwitch ? switchWidth + entryGap : 0) +
+                                  (hasAlternate ? altWidth + entryGap : 0);
+            emailBtn.frame = CGRectMake(emailStartX, entryY, emailWidth, 40);
+          }
         };
   }
   if (self.retainNumberPage)
@@ -1020,6 +1352,7 @@ static AFFusionSession *AFActiveSession;
   NSString *scene = AFRequiredString(args[@"sceneId"]);
   NSString *phone = AFRequiredString(args[@"phoneNumber"]);
   NSString *appName = AFRequiredString(args[@"appName"]);
+  NSString *greeting = AFRequiredString(args[@"greeting"]);
   NSString *termsTitle = AFRequiredString(args[@"termsTitle"]);
   NSString *termsURL = AFRequiredString(args[@"termsUrl"]);
   NSString *privacyTitle = AFRequiredString(args[@"privacyTitle"]);
@@ -1028,14 +1361,23 @@ static AFFusionSession *AFActiveSession;
   NSString *phoneInputLabel = AFRequiredString(args[@"phoneInputLabel"]);
   NSString *emailLoginLabel = AFRequiredString(args[@"emailLoginLabel"]);
   NSDictionary *loginCard = args[@"loginCard"];
+  id darkModeValue = args[@"darkMode"];
+  BOOL validDarkMode = darkModeValue == nil ||
+                       ([darkModeValue isKindOfClass:NSNumber.class] &&
+                        CFGetTypeID((__bridge CFTypeRef)darkModeValue) == CFBooleanGetTypeID());
   BOOL supportedScene = [scene isEqualToString:AlicomFusionTemplateId_100001] ||
                         [scene isEqualToString:AlicomFusionTemplateId_100003];
+  BOOL allowSmsFallback = ![args[@"allowSmsFallback"] isEqual:@NO];
   if (!token.length || !scheme.length || !supportedScene || !appName.length || !termsTitle.length ||
       !privacyTitle.length || [termsTitle isEqualToString:privacyTitle] ||
-      !AFValidAgreementURL(termsURL) || !AFValidAgreementURL(privacyURL) ||
+      !AFValidAgreementURL(termsURL) || !AFValidAgreementURL(privacyURL) || !validDarkMode ||
       (args[@"alternateLoginLabel"] && !alternateLoginLabel.length) ||
       (args[@"phoneInputLabel"] && !phoneInputLabel.length) ||
       (args[@"emailLoginLabel"] && !emailLoginLabel.length) ||
+      (args[@"allowSmsFallback"] &&
+       (![args[@"allowSmsFallback"] isKindOfClass:NSNumber.class] ||
+        CFGetTypeID((__bridge CFTypeRef)args[@"allowSmsFallback"]) != CFBooleanGetTypeID())) ||
+      (!allowSmsFallback && ([args[@"startWithSms"] isEqual:@YES] || phoneInputLabel.length)) ||
       ([args[@"appSms"] isEqual:@YES] && ![scene isEqual:AlicomFusionTemplateId_100001] &&
        ![scene isEqual:AlicomFusionTemplateId_100003]) ||
       ([args[@"startWithSms"] isEqual:@YES] && ![args[@"appSms"] isEqual:@YES]) ||
@@ -1070,6 +1412,7 @@ static AFFusionSession *AFActiveSession;
   session.sceneId = scene;
   session.phoneNumber = phone;
   session.appName = appName;
+  session.greeting = greeting;
   session.termsTitle = termsTitle;
   session.termsURL = termsURL;
   session.privacyTitle = privacyTitle;
@@ -1078,6 +1421,8 @@ static AFFusionSession *AFActiveSession;
   session.phoneInputLabel = phoneInputLabel;
   session.emailLoginLabel = emailLoginLabel;
   session.loginCard = loginCard;
+  session.allowSmsFallback = allowSmsFallback;
+  session.darkMode = [darkModeValue isKindOfClass:NSNumber.class] ? darkModeValue : nil;
   session.retainNumberPage = [args[@"retainNumberPage"] isEqual:@YES];
   BOOL appSmsRequested = [args[@"appSms"] isEqual:@YES];
   BOOL appSmsScene = [scene isEqual:AlicomFusionTemplateId_100001];

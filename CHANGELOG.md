@@ -2,6 +2,14 @@
 
 简体中文 | [English](doc/changelog.en.md)
 
+## 0.2.0
+
+- 新增 `allowSmsFallback` 配置项：设为 `false` 时，Android 与 iOS 均彻底隐藏一键登录页的切验证码/换号按钮，且运营商取号失败时不再自动推进至短信节点，直接返回 `one_click_unavailable` 交由业务按策略回落（如密码登录）。
+- 新增 `darkMode` 显式深浅色覆盖，修复 Android 端在 App 手动切换深浅色时与系统主题错位导致的白屏闪烁问题，同时修复 Android 状态栏图标深浅色反转（`setLightColor(!isDark)`）。
+- 重构 Android 一键登录页覆盖布局：消除 `OnGlobalLayoutListener` 每次布局无条件重绘/遍历视图树的抖动；动态按参数渲染「换号 / 密码登录 / 邮箱登录」入口及分割线；接入原生一键确认协议弹窗（未勾选点击直接弹出同意并登录）与扩大协议点击热区；主按钮增加按压态反馈与 26dp 粗体脱敏号码。
+- 重构 iOS 全屏原生一键登录页（不再依赖透明弹窗卡片硬拼 Flutter 坐标）：严格水平居中、支持 `greeting` 问候语与 `darkMode` 深浅色同步、接入原生一键确认协议弹窗（`privacyAlertIsNeedShow` + `privacyAlertIsNeedAutoLogin`）与纯蓝竖线分隔入口；同时修复 `AFLoginCard` 历史调用方的水平居中与仅邮箱入口布局。
+- 加固 iOS `AFDismissOwnedController`：在原生控制器处于 `isBeingPresented` 且无 `transitionCoordinator` 时进行有界重试并递归收起子弹窗，彻底杜绝原生授权浮层残留在首页上方。
+
 ## 0.1.7（2026-10-24）
 
 - iOS 保留登录按钮的加载效果和操作遮罩，直到原生窗口确认关闭后才释放，避免 SDK 清理期间按钮闪回并重新响应操作。

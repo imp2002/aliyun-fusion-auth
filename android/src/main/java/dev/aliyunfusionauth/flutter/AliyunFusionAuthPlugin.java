@@ -1,37 +1,29 @@
 package dev.aliyunfusionauth.flutter;
 
 import android.app.Activity;
-import android.app.Dialog;
 import android.content.Context;
 import android.content.ContextWrapper;
 import android.content.Intent;
 import android.content.res.Configuration;
-import android.graphics.Color;
 import android.graphics.Rect;
 import android.graphics.Typeface;
-import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.StateListDrawable;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.Spannable;
 import android.text.SpannableString;
-import android.text.SpannableStringBuilder;
 import android.text.Spanned;
 import android.text.TextUtils;
 import android.text.method.LinkMovementMethod;
 import android.text.style.ClickableSpan;
-import android.util.TypedValue;
 import android.view.Gravity;
-import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.Window;
-import android.view.WindowManager;
-import android.widget.CompoundButton;
-import android.widget.Toast;
+import android.view.ViewTreeObserver;
 import android.widget.ImageView;
-import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import androidx.appcompat.content.res.AppCompatResources;
 
@@ -103,6 +95,8 @@ public final class AliyunFusionAuthPlugin
         boolean switchingNumber;
         boolean appSms;
         boolean startWithSms;
+        boolean allowSmsFallback = true;
+        Boolean darkMode;
         boolean originalReplied;
         boolean smsReady;
         boolean smsHandoffScheduled;
@@ -291,15 +285,24 @@ public final class AliyunFusionAuthPlugin
         String phoneInputLabel = argument(call, "phoneInputLabel");
         Object emailLoginValue = call.argument("emailLoginLabel");
         String emailLoginLabel = argument(call, "emailLoginLabel");
+        Object allowSmsFallbackValue = call.argument("allowSmsFallback");
+        boolean allowSmsFallback = !Boolean.FALSE.equals(allowSmsFallbackValue);
+        Object darkModeValue = call.argument("darkMode");
+        Boolean darkMode = darkModeValue instanceof Boolean ? (Boolean) darkModeValue : null;
         if (authToken.isEmpty() || schemeCode.isEmpty() || appName.isEmpty() || termsTitle.isEmpty()
                 || privacyTitle.isEmpty() || !isHttpsUrl(termsUrl) || !isHttpsUrl(privacyUrl)
                 || (alternateLoginValue != null
                         && (!(alternateLoginValue instanceof String)
                                 || alternateLoginLabel.isEmpty()))
+                || (allowSmsFallbackValue != null && !(allowSmsFallbackValue instanceof Boolean))
+                || (darkModeValue != null && !(darkModeValue instanceof Boolean))
                 || (Boolean.TRUE.equals(call.argument("appSms"))
                         && !("100001".equals(sceneId) || "100003".equals(sceneId)))
                 || (Boolean.TRUE.equals(call.argument("startWithSms"))
                         && !Boolean.TRUE.equals(call.argument("appSms")))
+                || (!allowSmsFallback
+                        && (Boolean.TRUE.equals(call.argument("startWithSms"))
+                                || !phoneInputLabel.isEmpty()))
                 || !("100001".equals(sceneId) || "100003".equals(sceneId))
                 || (phoneInputValue != null
                         && (!(phoneInputValue instanceof String) || phoneInputLabel.isEmpty()
@@ -317,6 +320,8 @@ public final class AliyunFusionAuthPlugin
         current.appSms = Boolean.TRUE.equals(call.argument("appSms"))
                 && ("100001".equals(sceneId) || "100003".equals(sceneId));
         current.startWithSms = current.appSms && Boolean.TRUE.equals(call.argument("startWithSms"));
+        current.allowSmsFallback = allowSmsFallback;
+        current.darkMode = darkMode;
         current.stageRequestId = argument(call, "stageRequestId");
         session = current;
         activeSession = current;
@@ -451,6 +456,10 @@ public final class AliyunFusionAuthPlugin
                     }
                     if (current.smsReady) {
                         smsError(current, "sms_failed", "短信认证失败，请稍后重试");
+                        return;
+                    }
+                    if (!current.allowSmsFallback) {
+                        fail(current, "one_click_unavailable", "本机号码一键登录暂不可用", event);
                         return;
                     }
                     // Carrier failures must advance the configured fusion flow, e.g.
@@ -590,12 +599,19 @@ public final class AliyunFusionAuthPlugin
         };
     }
 
-    private GradientDrawable loginButtonBackground() {
-        GradientDrawable background = new GradientDrawable();
-        background.setColor(Color.rgb(0, 146, 255));
-        background.setCornerRadius(
-                14 * (context == null ? 1f : context.getResources().getDisplayMetrics().density));
-        return background;
+    private StateListDrawable loginButtonBackground() {
+        float radius =
+                14 * (context == null ? 1f : context.getResources().getDisplayMetrics().density);
+        GradientDrawable pressed = new GradientDrawable();
+        pressed.setColor(0xFF007CE0);
+        pressed.setCornerRadius(radius);
+        GradientDrawable normal = new GradientDrawable();
+        normal.setColor(0xFF0092FF);
+        normal.setCornerRadius(radius);
+        StateListDrawable states = new StateListDrawable();
+        states.addState(new int[] {android.R.attr.state_pressed}, pressed);
+        states.addState(new int[0], normal);
+        return states;
     }
 
     // Vertical rhythm of the content block, in dp relative to the top of the
@@ -603,24 +619,34 @@ public final class AliyunFusionAuthPlugin
     // position is computed from the screen height before the page is created
     // (see numberPageLayout); the overlay then follows the vendor views'
     // measured bounds (see alignOverlay).
-    // Space the removed greeting used; kept so the other views stay put.
-    private static final int BLOCK_TOP_ABOVE_NUMBER_DP = 64;
-    private static final int LOGIN_BELOW_NUMBER_DP = 56;
-    private static final int LOGIN_HEIGHT_DP = 50;
-    private static final int OTHER_BELOW_LOGIN_DP = 16;
-    private static final int PRIVACY_BELOW_NUMBER_DP = 190;
+    private static final int BLOCK_TOP_ABOVE_NUMBER_DP = 112;
+    private static final int LOGIN_BELOW_NUMBER_DP = 58;
+    private static final int LOGIN_HEIGHT_DP = 52;
+    private static final int OTHER_BELOW_LOGIN_DP = 14;
+    private static final int PRIVACY_BELOW_NUMBER_DP = 196;
     // Block top to the bottom of a two-line agreement.
-    private static final int BLOCK_HEIGHT_DP = BLOCK_TOP_ABOVE_NUMBER_DP + 230;
+    private static final int BLOCK_HEIGHT_DP = BLOCK_TOP_ABOVE_NUMBER_DP + 244;
     // Block centre as a fraction of the screen height; slightly above the
     // middle reads as centred and leaves room for the keyboard-free bottom.
-    private static final float BLOCK_CENTER_RATIO = 0.45f;
-    private static final int CLOSE_ROW_DP = 60;
-    private static final int BOTTOM_RESERVE_DP = 64;
+    private static final float BLOCK_CENTER_RATIO = 0.46f;
+    private static final int CLOSE_ROW_DP = 56;
+    private static final int BOTTOM_RESERVE_DP = 56;
     // The SDK body starts below the status bar plus a reserved title area,
     // even with the nav bar hidden (about 100dp in total on a measured
     // device). An error here shifts the vendor views uniformly; the overlay
     // still follows them because it reads their real bounds.
     private static final int RESERVED_TITLE_DP = 56;
+
+    /** Tracks last aligned geometry/theme so OnGlobalLayoutListener never thrashes. */
+    private static final class PageAlignState {
+        boolean vendorViewsHidden;
+        boolean countryCodeHidden;
+        Boolean appliedDark;
+        int lastNumberTop = Integer.MIN_VALUE;
+        int lastLoginBottom = Integer.MIN_VALUE;
+        int lastStatusInset = Integer.MIN_VALUE;
+        int lastHeaderHeight = Integer.MIN_VALUE;
+    }
 
     /** SDK offsets for one page, computed before the vendor page is created. */
     private static final class NumberPageLayout {
@@ -666,22 +692,24 @@ public final class AliyunFusionAuthPlugin
     private void configureNumberPage(FusionNumberAuthModel model, Session current) {
         Context viewContext = activity != null ? activity : context;
         NumberPageLayout layout = numberPageLayout(viewContext);
-        boolean isDark = isDarkMode(viewContext);
-        // Light mode: dark text on white background
-        // Dark mode: light text on dark background
+        boolean isDark = isDarkMode(viewContext, current);
         int backgroundColor = isDark ? 0xFF111214 : 0xFFFFFFFF;
+        int surfaceColor = isDark ? 0xFF1C1E22 : 0xFFFFFFFF;
         int numberColor = isDark ? 0xFFF6F6F6 : 0xFF17191D;
-        int privacyTextColor = isDark ? 0xFFCCCCCC : 0xFF68707D;
+        int privacyTextColor = isDark ? 0xFFA1A7B3 : 0xFF68707D;
+        int primaryColor = 0xFF0092FF;
+
+        boolean isLoginScene = "100001".equals(current.sceneId);
+        model.setExpandAuthPageCheckedScope(true);
         model.getBuilder()
                 .setNavHidden(true)
                 .setStatusBarColor(backgroundColor)
-                .setLightColor(isDark)
+                // Light status-bar icons are requested when the background is dark;
+                // setLightColor(true) turns on dark icons for light backgrounds.
+                .setLightColor(!isDark)
                 .setBottomNavColor(backgroundColor)
                 .setLogoHidden(true)
                 .setSloganHidden(true)
-                // The overlay draws "其他手机号登录"; hide the
-                // vendor "登录" title, switch footer and account switch so
-                // nothing is duplicated or overlaps.
                 .hiddenLoginText(true)
                 .hiddenSwtichLogin(true)
                 .setSwitchAccHidden(true)
@@ -689,29 +717,57 @@ public final class AliyunFusionAuthPlugin
                 .setNumberLayoutGravity(Gravity.CENTER_HORIZONTAL)
                 .setNumberFieldOffsetX(0)
                 .setNumFieldOffsetY(layout.numberOffsetDp)
-                // "+86" is resized to match at runtime (matchCountryCodeSize).
-                .setNumberSizeDp(20)
+                .setNumberSizeDp(26)
+                .setNumberTypeface(Typeface.DEFAULT_BOLD)
                 .setNumberColor(numberColor)
-                .setLogBtnText("100001".equals(current.sceneId) ? "本机号码一键登录"
-                                                                  : "本机号码一键认证")
+                .setLogBtnText(isLoginScene ? "本机号码一键登录" : "本机号码一键认证")
                 .setLogBtnTextSizeDp(16)
+                .setLogBtnTypeface(Typeface.DEFAULT_BOLD)
                 .setLogBtnTextColor(0xFFFFFFFF)
-                .setLogBtnBackgroundDrawable(loginButtonBackground())
-                .setLogBtnHeight(50)
+                .setLogBtnBgStateListDrawable(loginButtonBackground())
+                .setLogBtnHeight(LOGIN_HEIGHT_DP)
                 .setLogBtnMarginLeftAndRight(30)
                 .setLogBtnLayoutGravity(Gravity.CENTER_HORIZONTAL)
                 .setLogBtnOffsetY(layout.loginOffsetDp)
-                // The app shows its own themed consent dialog instead.
+                // One-tap consent modal when user taps login before checking the box:
+                // confirming immediately accepts and continues one-click login.
                 .setLogBtnToastHidden(true)
-                .setPrivacyAlertIsNeedShow(false)
+                .setPrivacyAlertIsNeedShow(true)
+                .setPrivacyAlertIsNeedAutoLogin(true)
+                .setTapPrivacyAlertMaskCloseAlert(true)
+                .setPrivacyAlertMaskIsNeedShow(true)
+                .setPrivacyAlertMaskAlpha(0.45f)
+                .setPrivacyAlertCornerRadiusArray(new int[] {20, 20, 20, 20})
+                .setPrivacyAlertBackgroundColor(surfaceColor)
+                .setPrivacyAlertTitleBackgroundColor(surfaceColor)
+                .setPrivacyAlertContentBackgroundColor(surfaceColor)
+                .setPrivacyAlertTitleContent("服务协议与隐私保护")
+                .setPrivacyAlertTitleColor(numberColor)
+                .setPrivacyAlertTitleTextSize(17)
+                .setPrivacyAlertTitleTypeface(Typeface.DEFAULT_BOLD)
+                .setPrivacyAlertBefore("请先阅读并同意")
+                .setPrivacyAlertEnd(
+                        isLoginScene ? "，同意后将使用本机号码一键登录" : "，同意后将验证本机号码")
+                .setPrivacyAlertContentBaseColor(privacyTextColor)
+                .setPrivacyAlertContentColor(primaryColor)
+                .setPrivacyAlertOneColor(primaryColor)
+                .setPrivacyAlertTwoColor(primaryColor)
+                .setPrivacyAlertOperatorColor(primaryColor)
+                .setPrivacyAlertContentTextSize(14)
+                .setPrivacyAlertBtnContent(isLoginScene ? "同意并登录" : "同意并认证")
+                .setPrivacyAlertBtnTextColor(0xFFFFFFFF)
+                .setPrivacyAlertBtnTextSize(15)
+                .setPrivacyAlertBtnTypeface(Typeface.DEFAULT_BOLD)
+                .setPrivacyAlertBtnBgStateListDrawable(loginButtonBackground())
+                .setPrivacyAlertCloseBtnShow(true)
                 .setAppPrivacyOne(protocolTitle(current.termsTitle), current.termsUrl)
                 .setAppPrivacyTwo(protocolTitle(current.privacyTitle), current.privacyUrl)
                 .setVendorPrivacyPrefix("《")
                 .setVendorPrivacySuffix("》")
-                .setAppPrivacyColor(privacyTextColor, 0xFF0092FF)
-                .setPrivacyOneColor(0xFF0092FF)
-                .setPrivacyTwoColor(0xFF0092FF)
-                .setPrivacyOperatorColor(0xFF0092FF)
+                .setAppPrivacyColor(privacyTextColor, primaryColor)
+                .setPrivacyOneColor(primaryColor)
+                .setPrivacyTwoColor(primaryColor)
+                .setPrivacyOperatorColor(primaryColor)
                 .setPrivacyTextSizeDp(13)
                 .setPrivacyBefore("我已阅读并同意")
                 .setPrivacyState(false)
@@ -738,14 +794,10 @@ public final class AliyunFusionAuthPlugin
                                 })
                         .build());
 
-        // Show toast when user tries to login without checking the consent checkbox
         model.setUiClickListener(new AuthUIControlClickListener() {
             @Override
             public void onClick(String code, Context ctx, String jsonStr) {
-                android.util.Log.d(
-                        "AliyunFusionAuth", "UI click: code=" + code + ", json=" + jsonStr);
-                // code 700002 = login button clicked without consent
-                if ("700002".equals(code)) {
+                if ("700002".equals(code) && !model.isPrivacyAlertIsNeedShow()) {
                     Toast.makeText(ctx, "请先阅读并勾选协议", Toast.LENGTH_SHORT).show();
                 }
             }
@@ -754,33 +806,109 @@ public final class AliyunFusionAuthPlugin
 
     private void bindNumberPage(
             View root, FusionNumberAuthModel model, Session current, NumberPageLayout layout) {
-        // Update theme-dependent colors initially
-        updateThemeColors(root);
+        final PageAlignState alignState = new PageAlignState();
+        applyOverlayTheme(root, isDarkMode(root.getContext(), current));
 
-        TextView otherNumber = root.findViewById(R.id.aliyun_fusion_auth_other_number);
-        if (otherNumber != null) {
-            otherNumber.setTextColor(0xFF0092FF);
-            otherNumber.setOnClickListener(ignored -> {
-                if (session != current)
-                    return;
-                if (!current.alternateLoginLabel.isEmpty()) {
-                    // Close the vendor page and let Flutter open the app's own
-                    // password/email login page.
-                    fail(current, "alternative_login", "已选择其他登录方式", null);
-                } else {
-                    // Without an app login page, keep the SDK's SMS fallback.
+        TextView greetingView = root.findViewById(R.id.aliyun_fusion_auth_greeting);
+        if (greetingView != null) {
+            if (!current.greeting.isEmpty()) {
+                greetingView.setText(current.greeting);
+                greetingView.setVisibility(View.VISIBLE);
+            } else {
+                greetingView.setVisibility(View.GONE);
+            }
+        }
+        TextView subtitleView = root.findViewById(R.id.aliyun_fusion_auth_subtitle);
+        if (subtitleView != null) {
+            subtitleView.setText("100001".equals(current.sceneId)
+                            ? "本机号码一键认证 · 未注册将自动创建账号"
+                            : "本机号码安全认证");
+        }
+
+        // Dynamic secondary login entries: only render entries explicitly allowed by config.
+        TextView phoneInputBtn = root.findViewById(R.id.aliyun_fusion_auth_phone_input);
+        TextView alternateBtn = root.findViewById(R.id.aliyun_fusion_auth_alternate_login);
+        TextView emailBtn = root.findViewById(R.id.aliyun_fusion_auth_email_login);
+        View divider1 = root.findViewById(R.id.aliyun_fusion_auth_divider_1);
+        View divider2 = root.findViewById(R.id.aliyun_fusion_auth_divider_2);
+        View secondaryRow = root.findViewById(R.id.aliyun_fusion_auth_secondary_entries);
+
+        boolean showPhoneInput = current.allowSmsFallback && !current.phoneInputLabel.isEmpty();
+        boolean showAlternate = !current.alternateLoginLabel.isEmpty();
+        boolean showEmail = !current.emailLoginLabel.isEmpty();
+
+        if (phoneInputBtn != null) {
+            if (showPhoneInput) {
+                phoneInputBtn.setText(current.phoneInputLabel);
+                phoneInputBtn.setVisibility(View.VISIBLE);
+                phoneInputBtn.setOnClickListener(ignored -> {
+                    if (session != current)
+                        return;
                     current.switchingNumber = true;
                     model.otherPhoneLogin();
-                }
-            });
+                });
+            } else {
+                phoneInputBtn.setVisibility(View.GONE);
+            }
         }
-        root.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
-            alignOverlay(root, layout);
-            // Update background color on every layout (responds to theme changes)
-            boolean isDark = isDarkMode(root.getContext());
-            int backgroundColor = isDark ? 0xFF111214 : 0xFFFFFFFF;
-            root.setBackgroundColor(backgroundColor);
+        if (alternateBtn != null) {
+            if (showAlternate) {
+                alternateBtn.setText(current.alternateLoginLabel);
+                alternateBtn.setVisibility(View.VISIBLE);
+                alternateBtn.setOnClickListener(ignored -> {
+                    if (session != current)
+                        return;
+                    fail(current, "alternative_login", "已选择其他登录方式", null);
+                });
+            } else {
+                alternateBtn.setVisibility(View.GONE);
+            }
+        }
+        if (emailBtn != null) {
+            if (showEmail) {
+                emailBtn.setText(current.emailLoginLabel);
+                emailBtn.setVisibility(View.VISIBLE);
+                emailBtn.setOnClickListener(ignored -> {
+                    if (session != current)
+                        return;
+                    fail(current, "email_login", "已选择邮箱登录", null);
+                });
+            } else {
+                emailBtn.setVisibility(View.GONE);
+            }
+        }
+        if (divider1 != null) {
+            divider1.setVisibility(
+                    showPhoneInput && (showAlternate || showEmail) ? View.VISIBLE : View.GONE);
+        }
+        if (divider2 != null) {
+            divider2.setVisibility(showAlternate && showEmail ? View.VISIBLE : View.GONE);
+        }
+        if (secondaryRow != null) {
+            secondaryRow.setVisibility(
+                    showPhoneInput || showAlternate || showEmail ? View.VISIBLE : View.GONE);
+        }
+
+        ViewTreeObserver.OnGlobalLayoutListener layoutListener = () -> {
+            if (session != current)
+                return;
+            alignOverlay(root, current, layout, alignState);
+        };
+        root.getViewTreeObserver().addOnGlobalLayoutListener(layoutListener);
+        root.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            @Override
+            public void onViewAttachedToWindow(View v) {}
+
+            @Override
+            public void onViewDetachedFromWindow(View v) {
+                ViewTreeObserver observer = v.getViewTreeObserver();
+                if (observer.isAlive()) {
+                    observer.removeOnGlobalLayoutListener(layoutListener);
+                }
+                v.removeOnAttachStateChangeListener(this);
+            }
         });
+
         View closeButton = root.findViewById(R.id.aliyun_fusion_auth_close);
         if (closeButton != null) {
             closeButton.setOnClickListener(
@@ -788,50 +916,63 @@ public final class AliyunFusionAuthPlugin
         }
     }
 
-    /**
-     * Updates background and phone number colors based on current theme.
-     */
-    private void updateThemeColors(View root) {
-        boolean isDark = isDarkMode(root.getContext());
-
-        // Set page background color
+    private static void applyOverlayTheme(View root, boolean isDark) {
         int backgroundColor = isDark ? 0xFF111214 : 0xFFFFFFFF;
-        root.setBackgroundColor(backgroundColor);
+        int textPrimary = isDark ? 0xFFF6F6F6 : 0xFF17191D;
+        int textSecondary = isDark ? 0xFF8F96A3 : 0xFF8A92A0;
+        int dividerColor = isDark ? 0x33FFFFFF : 0x2617191D;
 
-        // Phone number color is updated in alignOverlay (runs on every layout)
+        root.setBackgroundColor(backgroundColor);
+        ImageView closeButton = root.findViewById(R.id.aliyun_fusion_auth_close);
+        if (closeButton != null) {
+            closeButton.setColorFilter(textPrimary);
+        }
+        TextView greetingView = root.findViewById(R.id.aliyun_fusion_auth_greeting);
+        if (greetingView != null) {
+            greetingView.setTextColor(textPrimary);
+        }
+        TextView subtitleView = root.findViewById(R.id.aliyun_fusion_auth_subtitle);
+        if (subtitleView != null) {
+            subtitleView.setTextColor(textSecondary);
+        }
+        View divider1 = root.findViewById(R.id.aliyun_fusion_auth_divider_1);
+        if (divider1 != null) {
+            divider1.setBackgroundColor(dividerColor);
+        }
+        View divider2 = root.findViewById(R.id.aliyun_fusion_auth_divider_2);
+        if (divider2 != null) {
+            divider2.setBackgroundColor(dividerColor);
+        }
     }
 
     /**
      * Places the overlay from the vendor views' real bounds, because the SDK
      * body starts below a reserved title area whose height depends on the
-     * device. Runs on every layout pass; translation and alpha do not
-     * request another layout.
+     * device. Uses PageAlignState so unchanged layout passes are no-ops.
      */
-    private static void alignOverlay(View root, NumberPageLayout layout) {
+    private static void alignOverlay(
+            View root, Session current, NumberPageLayout layout, PageAlignState state) {
         View page = root.getRootView();
         float density = root.getResources().getDisplayMetrics().density;
-        // hiddenSwtichLogin/hiddenLoginText do not remove these vendor views
-        // from fusion_custom_body; the overlay replaces both.
-        hideVendorView(page, com.alicom.fusion.auth.R.id.tv_otherNumber);
-        hideVendorView(page, com.alicom.fusion.auth.R.id.tv_logintext);
+        if (!state.vendorViewsHidden) {
+            hideVendorView(page, com.alicom.fusion.auth.R.id.tv_otherNumber);
+            hideVendorView(page, com.alicom.fusion.auth.R.id.tv_logintext);
+            state.vendorViewsHidden = true;
+        }
 
-        int[] rootLocation = new int[2];
-        root.getLocationOnScreen(rootLocation);
-        Rect visible = new Rect();
-        root.getWindowVisibleDisplayFrame(visible);
-        int statusInset = Math.max(0, visible.top - rootLocation[1]);
-        root.findViewById(R.id.aliyun_fusion_auth_close).setTranslationY(statusInset);
+        if (!state.countryCodeHidden) {
+            state.countryCodeHidden = hideCountryCode(page);
+        }
 
-        matchCountryCodeSize(page);
-
-        // Update phone number color based on current theme (runs on every layout)
-        View numberContainer = page.findViewById(com.alicom.fusion.auth.R.id.authsdk_number_view);
-        if (numberContainer != null) {
-            boolean isDark = isDarkMode(page.getContext());
-            int numberColor = isDark ? 0xFFF6F6F6 : 0xFF17191D;
-            // The container is a RelativeLayout, find TextView children
-            if (numberContainer instanceof android.view.ViewGroup) {
-                android.view.ViewGroup group = (android.view.ViewGroup) numberContainer;
+        boolean isDark = isDarkMode(page.getContext(), current);
+        if (state.appliedDark == null || state.appliedDark != isDark) {
+            state.appliedDark = isDark;
+            applyOverlayTheme(root, isDark);
+            View numberContainer =
+                    page.findViewById(com.alicom.fusion.auth.R.id.authsdk_number_view);
+            if (numberContainer instanceof ViewGroup) {
+                int numberColor = isDark ? 0xFFF6F6F6 : 0xFF17191D;
+                ViewGroup group = (ViewGroup) numberContainer;
                 for (int i = 0; i < group.getChildCount(); i++) {
                     View child = group.getChildAt(i);
                     if (child instanceof TextView) {
@@ -841,18 +982,31 @@ public final class AliyunFusionAuthPlugin
             }
         }
 
-        // Fallback uses the same estimate that produced the SDK offsets.
-        int bodyTop = Math.round(layout.bodyTopDp * density);
-        int numberTop = numberContainer != null && numberContainer.getHeight() > 0
-                ? vendorTop(
-                          page, com.alicom.fusion.auth.R.id.authsdk_number_view, rootLocation[1], 0)
-                : bodyTop + Math.round(layout.numberOffsetDp * density);
+        int[] rootLocation = new int[2];
+        root.getLocationOnScreen(rootLocation);
+        Rect visible = new Rect();
+        root.getWindowVisibleDisplayFrame(visible);
+        int statusInset = Math.max(0, visible.top - rootLocation[1]);
+        if (statusInset != state.lastStatusInset) {
+            state.lastStatusInset = statusInset;
+            View closeButton = root.findViewById(R.id.aliyun_fusion_auth_close);
+            if (closeButton != null) {
+                closeButton.setTranslationY(statusInset);
+            }
+        }
 
-        // Place phone icon above the masked number
-        View phoneIcon = root.findViewById(R.id.aliyun_fusion_auth_phone_icon);
-        if (phoneIcon != null) {
-            int iconAboveNumber = numberTop - Math.round(80 * density);
-            placeOverlayView(phoneIcon, iconAboveNumber);
+        int bodyTop = Math.round(layout.bodyTopDp * density);
+        int numberTop = vendorTop(page, com.alicom.fusion.auth.R.id.authsdk_number_view,
+                rootLocation[1], bodyTop + Math.round(layout.numberOffsetDp * density));
+        View header = root.findViewById(R.id.aliyun_fusion_auth_header);
+        int headerHeight = header != null ? header.getHeight() : 0;
+        if (header != null && headerHeight > 0
+                && (numberTop != state.lastNumberTop || headerHeight != state.lastHeaderHeight)) {
+            state.lastNumberTop = numberTop;
+            state.lastHeaderHeight = headerHeight;
+            int headerTop = Math.max(statusInset + Math.round(CLOSE_ROW_DP * density),
+                    numberTop - headerHeight - Math.round(20 * density));
+            placeOverlayView(header, headerTop);
         }
 
         View login = page.findViewById(com.alicom.fusion.auth.R.id.authsdk_login_view);
@@ -862,24 +1016,26 @@ public final class AliyunFusionAuthPlugin
                         + login.getHeight()
                 : bodyTop + Math.round((layout.loginOffsetDp + LOGIN_HEIGHT_DP) * density);
 
-        placeOverlayView(root.findViewById(R.id.aliyun_fusion_auth_other_number),
-                loginBottom + Math.round(OTHER_BELOW_LOGIN_DP * density));
+        if (loginBottom != state.lastLoginBottom) {
+            state.lastLoginBottom = loginBottom;
+            View secondaryRow = root.findViewById(R.id.aliyun_fusion_auth_secondary_entries);
+            if (secondaryRow != null && secondaryRow.getVisibility() == View.VISIBLE) {
+                placeOverlayView(
+                        secondaryRow, loginBottom + Math.round(OTHER_BELOW_LOGIN_DP * density));
+            }
+        }
     }
 
-    /**
-     * The vendor draws "+86" as a separate TextView with its own size and no
-     * resource id; give it the masked number's size and typeface. Guarded so
-     * the relayout it triggers does not repeat.
-     */
-    /**
-     * Hides the +86 country code prefix, leaving only the masked phone number.
-     */
-    private static void matchCountryCodeSize(View page) {
+    /** Hides the +86 country code prefix once, leaving only the masked phone number. */
+    private static boolean hideCountryCode(View page) {
         TextView country = findCountryCode(page);
         if (country != null) {
-            country.setVisibility(View.GONE);
-            android.util.Log.d("AliyunFusionAuth", "Hidden +86 country code");
+            if (country.getVisibility() != View.GONE) {
+                country.setVisibility(View.GONE);
+            }
+            return true;
         }
+        return false;
     }
 
     private static TextView findCountryCode(View view) {
@@ -1066,34 +1222,10 @@ public final class AliyunFusionAuthPlugin
             reply.error(code, message, null);
     }
 
-    /** Carrier agreements required next to the masked number, by SDK carrier name. */
-    private static String[] carrierProtocol(String carrierName) {
-        if ("CMCC".equals(carrierName)) {
-            return new String[] {"《中国移动认证服务条款》",
-                    "https://wap.cmpassport.com/resources/html/contract.html"};
+    private static boolean isDarkMode(Context context, Session current) {
+        if (current != null && current.darkMode != null) {
+            return current.darkMode;
         }
-        if ("CUCC".equals(carrierName)) {
-            return new String[] {
-                    "《中国联通认证服务协议》", "https://ms.zzx9.cn/html/oauth/protocol2.html"};
-        }
-        if ("CTCC".equals(carrierName)) {
-            return new String[] {"《中国电信天翼账号服务条款》",
-                    "https://e.189.cn/sdk/agreement/detail.do?hidetop=true"};
-        }
-        return null;
-    }
-
-    private static Activity findActivity(Context context) {
-        while (context instanceof ContextWrapper && !(context instanceof Activity)) {
-            Context base = ((ContextWrapper) context).getBaseContext();
-            if (base == context)
-                break;
-            context = base;
-        }
-        return context instanceof Activity ? (Activity) context : null;
-    }
-
-    private static boolean isDarkMode(Context context) {
         int uiMode = context.getResources().getConfiguration().uiMode;
         return (uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
     }

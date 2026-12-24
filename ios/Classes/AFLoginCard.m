@@ -144,8 +144,10 @@ AFLoginCardControls *AFConfigureLoginCard(AlicomFusionNumberAuthModel *model, NS
   model.contentViewFrameBlock = ^CGRect(CGSize screen, CGSize parent, CGRect frame) {
     CGFloat w = MIN(desired.size.width, screen.width - 24);
     CGFloat h = MIN(desired.size.height, screen.height - 24);
-    return CGRectMake(MIN(desired.origin.x, screen.width - w - 12),
-                      MIN(desired.origin.y, screen.height - h - 12), w, h);
+    // Always center horizontally on the screen so an in-flight route slide-in
+    // animation can never pin the native card off-center to the right.
+    CGFloat centeredX = MAX(12, (screen.width - w) / 2.0);
+    return CGRectMake(centeredX, MIN(desired.origin.y, screen.height - h - 12), w, h);
   };
   model.backgroundColor = AFCardColor(card[@"backgroundColor"]);
   model.alertBlurViewAlpha = 0;
@@ -158,16 +160,20 @@ AFLoginCardControls *AFConfigureLoginCard(AlicomFusionNumberAuthModel *model, NS
   model.numberColor = text;
   // Reserve equal space on both sides so the number stays centered while the
   // right-hand change-number action remains separate, including narrow cards.
-  model.numberFont =
-      [UIFont monospacedDigitSystemFontOfSize:MIN(28 * scale, MAX(16, (width - 128) / 7.3))
-                                       weight:UIFontWeightSemibold];
+  BOOL showOtherLogin = model.otherLoginButton && !model.otherLoginButton.hidden;
+  CGFloat numberSideReserve = showOtherLogin ? 128 : 32;
+  model.numberFont = [UIFont
+      monospacedDigitSystemFontOfSize:MIN(28 * scale, MAX(16, (width - numberSideReserve) / 7.3))
+                               weight:UIFontWeightSemibold];
   model.numberFrameBlock = ^CGRect(CGSize screen, CGSize parent, CGRect frame) {
     return CGRectMake((parent.width - frame.size.width) / 2, 18, frame.size.width,
                       frame.size.height);
   };
-  model.otherLoginButtonFrameBlock = ^CGRect(CGSize screen, CGSize parent, CGRect frame) {
-    return CGRectMake(parent.width - 56, 13, 56, 44);
-  };
+  if (showOtherLogin) {
+    model.otherLoginButtonFrameBlock = ^CGRect(CGSize screen, CGSize parent, CGRect frame) {
+      return CGRectMake(parent.width - 56, 13, 56, 44);
+    };
+  }
   [model.otherLoginButton setTitleColor:primary forState:UIControlStateNormal];
   model.otherLoginButton.titleLabel.font = [UIFont systemFontOfSize:14 * scale
                                                              weight:UIFontWeightMedium];
@@ -236,17 +242,23 @@ AFLoginCardControls *AFConfigureLoginCard(AlicomFusionNumberAuthModel *model, NS
     [parent addSubview:entryDivider];
     [parent addSubview:email];
   };
-  model.customViewLayoutBlock = ^(CGSize screen, CGRect content, CGRect name, CGRect other,
-                                  CGRect nav, CGRect title, CGRect logo, CGRect slogan,
-                                  CGRect number, CGRect login, CGRect change, CGRect privacy) {
-    controls.consentPromptButton.frame = login;
-    email.frame = CGRectMake(CGRectGetMaxX(change) + 24, change.origin.y,
-                             MIN(emailWidth, content.size.width - CGRectGetMaxX(change) - 24),
-                             change.size.height);
-    entryDivider.frame =
-        CGRectMake(CGRectGetMaxX(change) + 11.5, CGRectGetMidY(change) - 7 * scale, 1, 14 * scale);
-    [controls.consentPromptButton.superview bringSubviewToFront:controls.consentPromptButton];
-    [email.superview bringSubviewToFront:email];
-  };
+  model.customViewLayoutBlock =
+      ^(CGSize screen, CGRect content, CGRect name, CGRect other, CGRect nav, CGRect title,
+        CGRect logo, CGRect slogan, CGRect number, CGRect login, CGRect change, CGRect privacy) {
+        controls.consentPromptButton.frame = login;
+        if (model.changeBtnIsHidden) {
+          CGFloat clampedEmailWidth = MIN(emailWidth, content.size.width);
+          email.frame =
+              CGRectMake((content.size.width - clampedEmailWidth) / 2, 142, clampedEmailWidth, 40);
+        } else {
+          email.frame = CGRectMake(CGRectGetMaxX(change) + 24, change.origin.y,
+                                   MIN(emailWidth, content.size.width - CGRectGetMaxX(change) - 24),
+                                   change.size.height);
+          entryDivider.frame = CGRectMake(CGRectGetMaxX(change) + 11.5,
+                                          CGRectGetMidY(change) - 7 * scale, 1, 14 * scale);
+        }
+        [controls.consentPromptButton.superview bringSubviewToFront:controls.consentPromptButton];
+        [email.superview bringSubviewToFront:email];
+      };
   return controls;
 }
