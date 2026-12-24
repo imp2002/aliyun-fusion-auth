@@ -2,6 +2,10 @@
 
 简体中文 | [English](doc/changelog.en.md)
 
+## 0.2.1
+
+- 发布说明同 `0.2.0`：支持 `allowSmsFallback`、`darkMode` 覆盖、原生一键确认协议弹窗、Android/iOS 全屏一键登录页重构及 iOS 控制器清理加固；修复发布流水线不再阻塞于 macOS 托管队列。
+
 ## 0.2.0
 
 - 新增 `allowSmsFallback` 配置项：设为 `false` 时，Android 与 iOS 均彻底隐藏一键登录页的切验证码/换号按钮，且运营商取号失败时不再自动推进至短信节点，直接返回 `one_click_unavailable` 交由业务按策略回落（如密码登录）。
