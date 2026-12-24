@@ -879,10 +879,10 @@ public final class AliyunFusionAuthPlugin
         }
         if (divider1 != null) {
             divider1.setVisibility(
-                    showPhoneInput && (showAlternate || showEmail) ? View.VISIBLE : View.GONE);
+                    showAlternate && (showPhoneInput || showEmail) ? View.VISIBLE : View.GONE);
         }
         if (divider2 != null) {
-            divider2.setVisibility(showAlternate && showEmail ? View.VISIBLE : View.GONE);
+            divider2.setVisibility(showPhoneInput && showEmail ? View.VISIBLE : View.GONE);
         }
         if (secondaryRow != null) {
             secondaryRow.setVisibility(

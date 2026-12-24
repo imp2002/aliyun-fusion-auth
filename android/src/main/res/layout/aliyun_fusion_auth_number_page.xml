@@ -79,7 +79,7 @@
         android:paddingEnd="12dp">
 
         <TextView
-            android:id="@+id/aliyun_fusion_auth_phone_input"
+            android:id="@+id/aliyun_fusion_auth_alternate_login"
             android:layout_width="wrap_content"
             android:layout_height="match_parent"
             android:background="?android:attr/selectableItemBackground"
@@ -98,7 +98,7 @@
             android:visibility="gone" />
 
         <TextView
-            android:id="@+id/aliyun_fusion_auth_alternate_login"
+            android:id="@+id/aliyun_fusion_auth_phone_input"
             android:layout_width="wrap_content"
             android:layout_height="match_parent"
             android:background="?android:attr/selectableItemBackground"

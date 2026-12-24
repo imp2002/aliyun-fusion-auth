@@ -128,6 +128,33 @@ static UIImage *AFCloseIconImage(UIColor *color) {
   return [image imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
 }
 
+static UIImage *AFCheckBoxImage(BOOL checked, UIColor *strokeColor, UIColor *fillColor) {
+  CGSize size = CGSizeMake(18, 18);
+  UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size];
+  UIImage *image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+    CGRect circleRect = CGRectInset((CGRect){CGPointZero, size}, 1.25, 1.25);
+    UIBezierPath *circle = [UIBezierPath bezierPathWithOvalInRect:circleRect];
+    if (checked) {
+      [fillColor setFill];
+      [circle fill];
+      UIBezierPath *check = [UIBezierPath bezierPath];
+      [check moveToPoint:CGPointMake(5.2, 9.2)];
+      [check addLineToPoint:CGPointMake(7.9, 11.9)];
+      [check addLineToPoint:CGPointMake(13.0, 6.4)];
+      check.lineWidth = 1.8;
+      check.lineCapStyle = kCGLineCapRound;
+      check.lineJoinStyle = kCGLineJoinRound;
+      [UIColor.whiteColor setStroke];
+      [check stroke];
+    } else {
+      circle.lineWidth = 1.5;
+      [strokeColor setStroke];
+      [circle stroke];
+    }
+  }];
+  return [image imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
+}
+
 static BOOL AFResolveDarkMode(NSNumber *overrideDarkMode, UIViewController *presenter) {
   if (overrideDarkMode != nil) {
     return overrideDarkMode.boolValue;
@@ -718,7 +745,10 @@ static AFFusionSession *AFActiveSession;
                  [error.resultCode isEqualToString:AlicomFusionVerifyCodeRisk] ||
                  [error.resultCode isEqualToString:AlicomFusionVerifyCodeInitFail] ||
                  [error.resultCode isEqualToString:AlicomFusionVerifyCodeShowFail]) {
-        [handler continueSceneWithTemplateId:self.sceneId isSuccess:NO];
+        // Do not advance into unsupported UpGoingAuth (user-sent SMS) fallback nodes.
+        [self finish:[self error:@"sms_failed"
+                         message:error.resultMsg.length ? error.resultMsg : @"短信认证失败，请稍后重试"
+                           event:error]];
       } else {
         // A wrong/expired code is recoverable on the same default SDK screen.
         [self
@@ -1010,42 +1040,46 @@ static AFFusionSession *AFActiveSession;
     model.numberColor = textPrimary;
     model.numberFont = [UIFont monospacedDigitSystemFontOfSize:28 weight:UIFontWeightBold];
     model.numberFrameBlock = ^CGRect(CGSize screen, CGSize parent, CGRect frame) {
-      CGFloat numberY = MAX(220, parent.height * 0.34);
+      // Full-screen contentView starts below the navigation bar (~98pt on notched iPhones);
+      // anchor at 0.27 of parent height so the whole block (greeting -> number -> CTA ->
+      // secondary links -> privacy agreement) sits cleanly centered inside visible bounds.
+      CGFloat numberY = MAX(176, parent.height * 0.27);
       return CGRectMake((parent.width - frame.size.width) / 2.0, numberY, frame.size.width,
                         MAX(36, frame.size.height));
     };
 
     // Secondary pure-blue entries row below login button (strictly centered, unified with Android):
-    // [换号 (if allowed) | 密码登录 (if enabled) | 邮箱验证码登录 (if enabled)]
+    // [密码登录 (if enabled) | 换号 (if allowed) | 邮箱验证码登录 (if enabled)]
     UIFont *entryFont = [UIFont systemFontOfSize:13.5 weight:UIFontWeightMedium];
-    BOOL showSwitch = self.allowSmsFallback && self.phoneInputLabel.length > 0;
     BOOL hasAlternate = self.alternateLoginLabel.length > 0;
+    BOOL showSwitch = self.allowSmsFallback && self.phoneInputLabel.length > 0;
     BOOL hasEmail = self.emailLoginLabel.length > 0;
     CGFloat entryGap = 24;
-    CGFloat switchWidth =
-        showSwitch
-            ? ceil([self.phoneInputLabel sizeWithAttributes:@{NSFontAttributeName : entryFont}]
-                       .width)
-            : 0;
     CGFloat altWidth =
         hasAlternate
             ? ceil([self.alternateLoginLabel sizeWithAttributes:@{NSFontAttributeName : entryFont}]
+                       .width)
+            : 0;
+    CGFloat switchWidth =
+        showSwitch
+            ? ceil([self.phoneInputLabel sizeWithAttributes:@{NSFontAttributeName : entryFont}]
                        .width)
             : 0;
     CGFloat emailWidth =
         hasEmail ? ceil([self.emailLoginLabel sizeWithAttributes:@{NSFontAttributeName : entryFont}]
                             .width)
                  : 0;
-    NSInteger entryCount = (showSwitch ? 1 : 0) + (hasAlternate ? 1 : 0) + (hasEmail ? 1 : 0);
+    NSInteger entryCount = (hasAlternate ? 1 : 0) + (showSwitch ? 1 : 0) + (hasEmail ? 1 : 0);
     CGFloat totalEntriesWidth =
-        switchWidth + altWidth + emailWidth + (entryCount > 1 ? (entryCount - 1) * entryGap : 0);
+        altWidth + switchWidth + emailWidth + (entryCount > 1 ? (entryCount - 1) * entryGap : 0);
 
     if (showSwitch && model.otherLoginButton) {
       [model.otherLoginButton setTitleColor:brandBlue forState:UIControlStateNormal];
       model.otherLoginButton.titleLabel.font = entryFont;
       model.otherLoginButtonFrameBlock = ^CGRect(CGSize screen, CGSize parent, CGRect frame) {
-        CGFloat numberY = MAX(220, parent.height * 0.34);
-        CGFloat startX = (parent.width - totalEntriesWidth) / 2.0;
+        CGFloat numberY = MAX(176, parent.height * 0.27);
+        CGFloat startX =
+            (parent.width - totalEntriesWidth) / 2.0 + (hasAlternate ? altWidth + entryGap : 0);
         return CGRectMake(startX, numberY + 132, switchWidth, 40);
       };
     }
@@ -1060,28 +1094,38 @@ static AFFusionSession *AFActiveSession;
               NSForegroundColorAttributeName : UIColor.whiteColor
             }];
     model.loginBtnFrameBlock = ^CGRect(CGSize screen, CGSize parent, CGRect frame) {
-      CGFloat numberY = MAX(220, parent.height * 0.34);
+      CGFloat numberY = MAX(176, parent.height * 0.27);
       CGFloat margin = 26;
       CGFloat width = MIN(420, MAX(240, parent.width - margin * 2));
       return CGRectMake((parent.width - width) / 2.0, numberY + 66, width, 52);
     };
 
-    // One-tap native agreement confirmation modal on iOS.
+    // Visible carrier + app privacy row directly beneath the secondary entries, matching Android
+    // (never pinned near parent.height where the nav bar offset would push it off-screen).
     model.expandAuthPageCheckedScope = YES;
+    model.checkBoxIsChecked = NO;
+    model.checkBoxIsHidden = NO;
+    model.checkBoxImages = @[
+      AFCheckBoxImage(NO, [textSecondary colorWithAlphaComponent:0.65], brandBlue),
+      AFCheckBoxImage(YES, brandBlue, brandBlue)
+    ];
+    model.checkBoxImageEdgeInsets = UIEdgeInsetsZero;
+    model.checkBoxWH = 18;
     model.privacyColors = @[ textSecondary, brandBlue ];
     model.privacyOperatorColor = brandBlue;
     model.privacyOneColor = brandBlue;
     model.privacyTwoColor = brandBlue;
     model.privacyAlignment = NSTextAlignmentLeft;
     model.privacyFont = [UIFont systemFontOfSize:13 weight:UIFontWeightRegular];
-    model.checkBoxWH = 18;
     model.privacyFrameBlock = ^CGRect(CGSize screen, CGSize parent, CGRect frame) {
       CGFloat margin = 26;
       CGFloat width = MIN(420, MAX(240, parent.width - margin * 2));
-      CGFloat height = MAX(56, frame.size.height);
-      return CGRectMake((parent.width - width) / 2.0,
-                        MAX(parent.height - height - 44, MAX(220, parent.height * 0.34) + 210),
-                        width, height);
+      CGFloat numberY = MAX(176, parent.height * 0.27);
+      CGFloat height = MAX(64, frame.size.height);
+      CGFloat preferredY = numberY + (entryCount > 0 ? 194 : 144);
+      CGFloat maxSafeY = MAX(0, parent.height - height - 120);
+      CGFloat y = MIN(preferredY, maxSafeY);
+      return CGRectMake((parent.width - width) / 2.0, y, width, height);
     };
     model.privacyAlertIsNeedShow = YES;
     model.privacyAlertIsNeedAutoLogin = YES;
@@ -1116,9 +1160,8 @@ static AFFusionSession *AFActiveSession;
                                           }];
       model.changeBtnIsHidden = NO;
       model.changeBtnFrameBlock = ^CGRect(CGSize screen, CGSize parent, CGRect frame) {
-        CGFloat numberY = MAX(220, parent.height * 0.34);
-        CGFloat startX =
-            (parent.width - totalEntriesWidth) / 2.0 + (showSwitch ? switchWidth + entryGap : 0);
+        CGFloat numberY = MAX(176, parent.height * 0.27);
+        CGFloat startX = (parent.width - totalEntriesWidth) / 2.0;
         return CGRectMake(startX, numberY + 132, altWidth, 40);
       };
     } else {
@@ -1157,12 +1200,12 @@ static AFFusionSession *AFActiveSession;
                     action:@selector(chooseEmailLogin)
           forControlEvents:UIControlEventTouchUpInside];
     }
-    if (showSwitch && (hasAlternate || hasEmail)) {
+    if (hasAlternate && (showSwitch || hasEmail)) {
       divider1 = [[UIView alloc] init];
       divider1.backgroundColor = dividerColor;
       divider1.userInteractionEnabled = NO;
     }
-    if (hasAlternate && hasEmail) {
+    if (showSwitch && hasEmail) {
       divider2 = [[UIView alloc] init];
       divider2.backgroundColor = dividerColor;
       divider2.userInteractionEnabled = NO;
@@ -1186,7 +1229,7 @@ static AFFusionSession *AFActiveSession;
           CGFloat margin = 26;
           CGFloat contentWidth = content.size.width;
           if (greetingLabel && subtitleLabel) {
-            CGFloat subY = MAX(CGRectGetMaxY(nav) + 46, CGRectGetMinY(number) - 44);
+            CGFloat subY = MAX(CGRectGetMaxY(nav) + 32, CGRectGetMinY(number) - 44);
             subtitleLabel.frame = CGRectMake(margin, subY, contentWidth - margin * 2, 20);
             greetingLabel.frame = CGRectMake(margin, subY - 36, contentWidth - margin * 2, 32);
           }
@@ -1194,17 +1237,18 @@ static AFFusionSession *AFActiveSession;
           CGFloat rowStartX = (contentWidth - totalEntriesWidth) / 2.0;
           CGFloat rowMidY = entryY + 20;
           if (divider1) {
-            CGFloat div1X = rowStartX + switchWidth + (entryGap - 1) / 2.0;
+            CGFloat div1X = rowStartX + altWidth + (entryGap - 1) / 2.0;
             divider1.frame = CGRectMake(div1X, rowMidY - 6.5, 1, 13);
           }
           if (divider2) {
-            CGFloat altEndX = rowStartX + (showSwitch ? switchWidth + entryGap : 0) + altWidth;
-            CGFloat div2X = altEndX + (entryGap - 1) / 2.0;
+            CGFloat switchEndX =
+                rowStartX + (hasAlternate ? altWidth + entryGap : 0) + switchWidth;
+            CGFloat div2X = switchEndX + (entryGap - 1) / 2.0;
             divider2.frame = CGRectMake(div2X, rowMidY - 6.5, 1, 13);
           }
           if (emailBtn) {
-            CGFloat emailStartX = rowStartX + (showSwitch ? switchWidth + entryGap : 0) +
-                                  (hasAlternate ? altWidth + entryGap : 0);
+            CGFloat emailStartX = rowStartX + (hasAlternate ? altWidth + entryGap : 0) +
+                                  (showSwitch ? switchWidth + entryGap : 0);
             emailBtn.frame = CGRectMake(emailStartX, entryY, emailWidth, 40);
           }
         };
