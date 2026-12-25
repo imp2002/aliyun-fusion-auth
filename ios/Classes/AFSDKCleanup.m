@@ -23,18 +23,22 @@ static AFSetMonitorArrayImplementation AFOriginalSetMonitorArray;
 }
 
 - (instancetype)init {
-  return [self initWithBackingArray:[NSMutableArray array]];
+  return [self initWithCapacity:0];
 }
 
 - (instancetype)initWithCapacity:(NSUInteger)numItems {
-  return [self initWithBackingArray:[NSMutableArray arrayWithCapacity:numItems]];
-}
-
-- (instancetype)initWithBackingArray:(NSMutableArray *)array {
   self = [super init];
   if (self) {
     _lock = [[NSRecursiveLock alloc] init];
-    _storage = array ? [NSMutableArray arrayWithArray:array] : [NSMutableArray array];
+    _storage = [NSMutableArray arrayWithCapacity:numItems];
+  }
+  return self;
+}
+
+- (instancetype)initWithBackingArray:(NSMutableArray *)array {
+  self = [self initWithCapacity:array.count];
+  if (self && array.count > 0) {
+    [_storage addObjectsFromArray:array];
   }
   return self;
 }
