@@ -2,6 +2,10 @@
 
 简体中文 | [English](doc/changelog.en.md)
 
+## 0.2.5
+
+- 修复 iOS 端阿里云闭源 SDK（`AlicomFusionAuth 1.2.14/1.2.15`）内部 `ACMMonitor` 在自有 `NSOperationQueue` 拷贝 `monitorArray` 与 `ACMCacheManager` 回调在独立 GCD 队列清空 `monitorArray` 发生跨线程竞态，进而抛出 `NSRangeException: range {0, 5} extends beyond bounds for empty array` 导致闪退的问题：在 `AFSDKCleanup` 中仅针对已验证版本的 `ACMMonitor.setMonitorArray:` 注入带 `NSRecursiveLock` 保护的 `NSMutableArray` 包装，不影响其他任何类，并补充 macOS 原生并发压力测试。
+
 ## 0.2.4
 
 - 修复 iOS 一键登录主按钮与协议弹窗按钮因斜向渐变图按默认平铺（Tile）拉伸而出现竖向蓝色条纹的问题，改为纯色品牌蓝 `#0092FF` / `#007CE0` 配合 `UIImageResizingModeStretch`。

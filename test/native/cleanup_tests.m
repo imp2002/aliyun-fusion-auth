@@ -111,6 +111,53 @@ static void Check(BOOL condition, NSString *message) {
 }
 @end
 
+@interface ACMMonitor : NSObject
+@property (nonatomic, strong) NSMutableArray *monitorArray;
+@end
+@implementation ACMMonitor
+- (instancetype)init {
+  if ((self = [super init]))
+    self.monitorArray = [[NSMutableArray alloc] initWithCapacity:5];
+  return self;
+}
+@end
+
+static void RunMonitorConcurrencyCase(void) {
+  ACMMonitor *monitor = [ACMMonitor new];
+  Check([monitor.monitorArray isKindOfClass:[NSMutableArray class]],
+        @"Guarded monitorArray remains an NSMutableArray");
+  Check(![[NSMutableArray array] isKindOfClass:object_getClass(monitor.monitorArray)],
+        @"Regular NSMutableArray instances remain untouched");
+
+  NSOperationQueue *monitorQueue = [[NSOperationQueue alloc] init];
+  monitorQueue.maxConcurrentOperationCount = 1;
+  dispatch_queue_t cacheQueue =
+      dispatch_queue_create("cleanup.fake.acm.cache", DISPATCH_QUEUE_SERIAL);
+  dispatch_group_t group = dispatch_group_create();
+
+  for (NSUInteger i = 0; i < 5000; i++) {
+    dispatch_group_enter(group);
+    [monitorQueue addOperationWithBlock:^{
+      [monitor.monitorArray addObject:@(i)];
+      if (monitor.monitorArray.count >= 5) {
+        NSArray *snapshot = [monitor.monitorArray copy];
+        Check([snapshot isKindOfClass:[NSArray class]], @"Snapshot is an immutable NSArray");
+        dispatch_group_enter(group);
+        dispatch_async(cacheQueue, ^{
+          [monitor.monitorArray removeAllObjects];
+          dispatch_group_leave(group);
+        });
+      }
+      dispatch_group_leave(group);
+    }];
+  }
+
+  Check(dispatch_group_wait(group, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) == 0,
+        @"Concurrent monitorArray copy/removeAllObjects finishes without crashing");
+  monitor.monitorArray = nil;
+  Check(monitor.monitorArray == nil, @"Setting monitorArray to nil succeeds cleanly");
+}
+
 static void RunCase(NSUInteger requests, BOOL shown, dispatch_block_t next) {
   AlicomFusionAuthHandler *handler = [AlicomFusionAuthHandler new];
   AlicomFusionBusiness *business = handler.business;
@@ -164,6 +211,7 @@ static void RunCase(NSUInteger requests, BOOL shown, dispatch_block_t next) {
 int main(void) {
   @autoreleasepool {
     Check([AFSDKCleanup isSupported], @"Pinned vendor ABI supported");
+    RunMonitorConcurrencyCase();
     version = @"9.9.9";
     Check(![AFSDKCleanup isSupported], @"Different SDK rejected before construction");
     version = @"1.2.14";
