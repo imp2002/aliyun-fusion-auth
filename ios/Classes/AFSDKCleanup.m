@@ -5,6 +5,122 @@
 static char AFTrackerKey;
 static Class AFTrackedNumberClass;
 typedef void (*AFCancelImplementation)(id, SEL, BOOL, id, void (^)(id));
+typedef void (*AFSetMonitorArrayImplementation)(id, SEL, id);
+static BOOL AFMonitorGuardInstalled;
+static AFSetMonitorArrayImplementation AFOriginalSetMonitorArray;
+
+// Thread-safe NSMutableArray wrapper installed exclusively on ACMMonitor.monitorArray
+// in AlicomFusionAuth 1.2.14/1.2.15. The vendor SDK reads and copies monitorArray on
+// ACMMonitor's NSOperationQueue while ACMCacheManager's completion clears it on a
+// separate GCD queue, throwing NSRangeException when count drops mid-copy.
+@interface AFThreadSafeMutableArray : NSMutableArray
+- (instancetype)initWithBackingArray:(NSMutableArray *)array;
+@end
+
+@implementation AFThreadSafeMutableArray {
+  NSRecursiveLock *_lock;
+  NSMutableArray *_storage;
+}
+
+- (instancetype)init {
+  return [self initWithBackingArray:[NSMutableArray array]];
+}
+
+- (instancetype)initWithCapacity:(NSUInteger)numItems {
+  return [self initWithBackingArray:[NSMutableArray arrayWithCapacity:numItems]];
+}
+
+- (instancetype)initWithBackingArray:(NSMutableArray *)array {
+  self = [super init];
+  if (self) {
+    _lock = [[NSRecursiveLock alloc] init];
+    _storage = array ? [NSMutableArray arrayWithArray:array] : [NSMutableArray array];
+  }
+  return self;
+}
+
+- (NSUInteger)count {
+  [_lock lock];
+  NSUInteger count = _storage.count;
+  [_lock unlock];
+  return count;
+}
+
+- (id)objectAtIndex:(NSUInteger)index {
+  [_lock lock];
+  id object = [_storage objectAtIndex:index];
+  [_lock unlock];
+  return object;
+}
+
+- (void)addObject:(id)anObject {
+  if (!anObject)
+    return;
+  [_lock lock];
+  [_storage addObject:anObject];
+  [_lock unlock];
+}
+
+- (void)insertObject:(id)anObject atIndex:(NSUInteger)index {
+  if (!anObject)
+    return;
+  [_lock lock];
+  [_storage insertObject:anObject atIndex:index];
+  [_lock unlock];
+}
+
+- (void)removeLastObject {
+  [_lock lock];
+  if (_storage.count > 0)
+    [_storage removeLastObject];
+  [_lock unlock];
+}
+
+- (void)removeObjectAtIndex:(NSUInteger)index {
+  [_lock lock];
+  if (index < _storage.count)
+    [_storage removeObjectAtIndex:index];
+  [_lock unlock];
+}
+
+- (void)replaceObjectAtIndex:(NSUInteger)index withObject:(id)anObject {
+  if (!anObject)
+    return;
+  [_lock lock];
+  if (index < _storage.count)
+    [_storage replaceObjectAtIndex:index withObject:anObject];
+  [_lock unlock];
+}
+
+- (void)removeAllObjects {
+  [_lock lock];
+  [_storage removeAllObjects];
+  [_lock unlock];
+}
+
+- (id)copyWithZone:(NSZone *)zone {
+  [_lock lock];
+  NSArray *snapshot = [_storage copyWithZone:zone];
+  [_lock unlock];
+  return snapshot;
+}
+
+- (id)mutableCopyWithZone:(NSZone *)zone {
+  [_lock lock];
+  NSMutableArray *snapshot = [_storage mutableCopyWithZone:zone];
+  [_lock unlock];
+  return snapshot;
+}
+
+@end
+
+static void AFGuardedSetMonitorArray(id self, SEL _cmd, id array) {
+  if ([array isKindOfClass:[NSMutableArray class]] &&
+      ![array isKindOfClass:[AFThreadSafeMutableArray class]]) {
+    array = [[AFThreadSafeMutableArray alloc] initWithBackingArray:(NSMutableArray *)array];
+  }
+  AFOriginalSetMonitorArray(self, _cmd, array);
+}
 
 static BOOL AFMethodMatches(Class cls, NSString *name, const char *result,
                             NSArray<NSString *> *arguments) {
@@ -94,6 +210,19 @@ static void AFTrackedCancel(id number, SEL selector, BOOL animated, id request,
       }
       objc_registerClassPair(subclass);
       AFTrackedNumberClass = subclass;
+    }
+    if (!AFMonitorGuardInstalled) {
+      Class monitor = NSClassFromString(@"ACMMonitor");
+      SEL setMonitorArray = NSSelectorFromString(@"setMonitorArray:");
+      if (monitor && AFMethodMatches(monitor, @"setMonitorArray:", @encode(void), @[ @"@" ])) {
+        Method method = class_getInstanceMethod(monitor, setMonitorArray);
+        if (method) {
+          AFOriginalSetMonitorArray =
+              (AFSetMonitorArrayImplementation)method_getImplementation(method);
+          method_setImplementation(method, (IMP)AFGuardedSetMonitorArray);
+          AFMonitorGuardInstalled = YES;
+        }
+      }
     }
   }
   return YES;
