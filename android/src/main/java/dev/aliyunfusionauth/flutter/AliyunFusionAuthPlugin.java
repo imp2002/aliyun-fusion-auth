@@ -417,7 +417,8 @@ public final class AliyunFusionAuthPlugin
                     AlicomFusionAuthToken token, AlicomFusionEvent event) {
                 main.post(() -> {
                     if (session == current && !current.numberPageRetained) {
-                        fail(current, "token_auth_failed", "认证凭证校验失败，请重新发起认证", event);
+                        fail(current, "token_auth_failed", "认证凭证校验失败，请重新发起认证",
+                                event);
                     }
                 });
             }
@@ -943,12 +944,11 @@ public final class AliyunFusionAuthPlugin
 
         View closeButton = root.findViewById(R.id.aliyun_fusion_auth_close);
         if (closeButton != null) {
-            closeButton.setOnClickListener(
-                    ignored -> {
-                        if (session == current && !current.numberPageRetained) {
-                            fail(current, "cancelled", "已取消手机号认证", null);
-                        }
-                    });
+            closeButton.setOnClickListener(ignored -> {
+                if (session == current && !current.numberPageRetained) {
+                    fail(current, "cancelled", "已取消手机号认证", null);
+                }
+            });
         }
     }
 
@@ -976,11 +976,10 @@ public final class AliyunFusionAuthPlugin
         root.setBackgroundColor(backgroundColor);
         View phoneBadge = root.findViewById(R.id.aliyun_fusion_auth_phone_badge);
         if (phoneBadge != null) {
-            GradientDrawable badgeBg = new GradientDrawable(
-                    GradientDrawable.Orientation.TL_BR,
+            GradientDrawable badgeBg = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
                     new int[] {
-                        isDark ? 0x3D0092FF : 0x260092FF,
-                        isDark ? 0x1A0092FF : 0x0F0092FF,
+                            isDark ? 0x3D0092FF : 0x260092FF,
+                            isDark ? 0x1A0092FF : 0x0F0092FF,
                     });
             badgeBg.setCornerRadius(20f * density);
             badgeBg.setStroke(Math.max(1, Math.round(density)), isDark ? 0x3D0092FF : 0x240092FF);
@@ -1007,11 +1006,13 @@ public final class AliyunFusionAuthPlugin
             GradientDrawable pillNormal = new GradientDrawable();
             pillNormal.setColor(isDark ? 0x2E0092FF : 0x1A0092FF);
             pillNormal.setCornerRadius(14f * density);
-            pillNormal.setStroke(Math.max(1, Math.round(density)), isDark ? 0x4D0092FF : 0x330092FF);
+            pillNormal.setStroke(
+                    Math.max(1, Math.round(density)), isDark ? 0x4D0092FF : 0x330092FF);
             GradientDrawable pillPressed = new GradientDrawable();
             pillPressed.setColor(isDark ? 0x470092FF : 0x2E0092FF);
             pillPressed.setCornerRadius(14f * density);
-            pillPressed.setStroke(Math.max(1, Math.round(density)), isDark ? 0x660092FF : 0x470092FF);
+            pillPressed.setStroke(
+                    Math.max(1, Math.round(density)), isDark ? 0x660092FF : 0x470092FF);
             StateListDrawable pillStates = new StateListDrawable();
             pillStates.addState(new int[] {android.R.attr.state_pressed}, pillPressed);
             pillStates.addState(new int[0], pillNormal);
@@ -1133,7 +1134,8 @@ public final class AliyunFusionAuthPlugin
             current.vendorLoginButton = login;
         }
         int loginTop = login != null && login.getHeight() > 0
-                ? vendorTop(page, com.alicom.fusion.auth.R.id.authsdk_login_view, rootLocation[1], 0)
+                ? vendorTop(
+                          page, com.alicom.fusion.auth.R.id.authsdk_login_view, rootLocation[1], 0)
                 : bodyTop + Math.round(layout.loginOffsetDp * density);
         int loginHeight = login != null && login.getHeight() > 0
                 ? login.getHeight()

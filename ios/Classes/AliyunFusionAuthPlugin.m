@@ -187,7 +187,8 @@ static UIImage *AFPhoneHeroBadgeImage(BOOL isDark, UIColor *brandBlue) {
     [brandBlue setStroke];
     [phone stroke];
 
-    UIBezierPath *homeDot = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(30.6, 40.4, 2.8, 2.8)];
+    UIBezierPath *homeDot =
+        [UIBezierPath bezierPathWithOvalInRect:CGRectMake(30.6, 40.4, 2.8, 2.8)];
     [brandBlue setFill];
     [homeDot fill];
   }];
@@ -200,9 +201,9 @@ static CABasicAnimation *AFFadeAnimation(CGFloat fromAlpha, CGFloat toAlpha,
   anim.fromValue = @(fromAlpha);
   anim.toValue = @(toAlpha);
   anim.duration = duration;
-  anim.timingFunction = [CAMediaTimingFunction
-      functionWithName:(toAlpha > fromAlpha ? kCAMediaTimingFunctionEaseOut
-                                            : kCAMediaTimingFunctionEaseIn)];
+  anim.timingFunction =
+      [CAMediaTimingFunction functionWithName:(toAlpha > fromAlpha ? kCAMediaTimingFunctionEaseOut
+                                                                   : kCAMediaTimingFunctionEaseIn)];
   return anim;
 }
 
@@ -798,7 +799,8 @@ static AFFusionSession *AFActiveSession;
                  [error.resultCode isEqualToString:AlicomFusionVerifyCodeShowFail]) {
         // Do not advance into unsupported UpGoingAuth (user-sent SMS) fallback nodes.
         [self finish:[self error:@"sms_failed"
-                         message:error.resultMsg.length ? error.resultMsg : @"短信认证失败，请稍后重试"
+                         message:error.resultMsg.length ? error.resultMsg
+                                                        : @"短信认证失败，请稍后重试"
                            event:error]];
       } else {
         // A wrong/expired code is recoverable on the same default SDK screen.
@@ -1094,7 +1096,8 @@ static AFFusionSession *AFActiveSession;
     };
     // Secondary pure-blue entries row below login button (strictly centered, unified with Android):
     // [密码登录 (if enabled) | 邮箱验证码登录 (if enabled)]
-    // The optional switch-number pill ("换号") sits cleanly to the right of the masked phone number.
+    // The optional switch-number pill ("换号") sits cleanly to the right of the masked phone
+    // number.
     UIFont *entryFont = [UIFont systemFontOfSize:13.5 weight:UIFontWeightMedium];
     UIFont *switchPillFont = [UIFont systemFontOfSize:12.5 weight:UIFontWeightSemibold];
     BOOL hasAlternate = self.alternateLoginLabel.length > 0;
