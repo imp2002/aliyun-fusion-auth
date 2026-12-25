@@ -743,6 +743,16 @@ public final class AliyunFusionAuthPlugin
         int privacyTextColor = isDark ? 0xFFB6BBC4 : 0xFF626872;
         int primaryColor = 0xFF0092FF;
 
+        android.util.DisplayMetrics metrics = viewContext.getResources().getDisplayMetrics();
+        int screenWidthDp = Math.round(metrics.widthPixels / metrics.density);
+        int alertWidthDp = Math.min(420, Math.max(280, screenWidthDp - 24));
+        android.graphics.drawable.Drawable alertCloseDrawable =
+                AppCompatResources.getDrawable(viewContext, R.drawable.aliyun_fusion_auth_close);
+        if (alertCloseDrawable != null) {
+            alertCloseDrawable = alertCloseDrawable.mutate();
+            alertCloseDrawable.setTint(privacyTextColor);
+        }
+
         boolean isLoginScene = "100001".equals(current.sceneId);
         model.setExpandAuthPageCheckedScope(true);
         model.getBuilder()
@@ -784,29 +794,41 @@ public final class AliyunFusionAuthPlugin
                 .setTapPrivacyAlertMaskCloseAlert(true)
                 .setPrivacyAlertMaskIsNeedShow(true)
                 .setPrivacyAlertMaskAlpha(0.45f)
-                .setPrivacyAlertCornerRadiusArray(new int[] {20, 20, 20, 20})
+                .setPrivacyAlertAlignment(Gravity.BOTTOM)
+                .setPrivacyAlertWidth(alertWidthDp)
+                .setPrivacyAlertOffsetY(16)
+                .setPrivacyAlertCornerRadiusArray(new int[] {24, 24, 24, 24})
                 .setPrivacyAlertBackgroundColor(surfaceColor)
                 .setPrivacyAlertTitleBackgroundColor(surfaceColor)
                 .setPrivacyAlertContentBackgroundColor(surfaceColor)
                 .setPrivacyAlertTitleContent("服务协议与隐私保护")
                 .setPrivacyAlertTitleColor(numberColor)
-                .setPrivacyAlertTitleTextSize(17)
+                .setPrivacyAlertTitleTextSize(18)
+                .setPrivacyAlertTitleAlignment(Gravity.CENTER)
                 .setPrivacyAlertTitleTypeface(Typeface.DEFAULT_BOLD)
-                .setPrivacyAlertBefore("请先阅读并同意")
-                .setPrivacyAlertEnd(
-                        isLoginScene ? "，同意后将使用本机号码一键登录" : "，同意后将验证本机号码")
+                .setPrivacyAlertBefore("为了保障你的账号安全与合法权益，请先阅读并同意")
+                .setPrivacyAlertEnd("。")
                 .setPrivacyAlertContentBaseColor(privacyTextColor)
                 .setPrivacyAlertContentColor(primaryColor)
                 .setPrivacyAlertOneColor(primaryColor)
                 .setPrivacyAlertTwoColor(primaryColor)
                 .setPrivacyAlertOperatorColor(primaryColor)
+                .setPrivacyAlertContentAlignment(Gravity.CENTER)
+                .setPrivacyAlertContentHorizontalMargin(22)
+                .setPrivacyAlertContentVerticalMargin(12)
                 .setPrivacyAlertContentTextSize(14)
                 .setPrivacyAlertBtnContent(isLoginScene ? "同意并登录" : "同意并认证")
                 .setPrivacyAlertBtnTextColor(0xFFFFFFFF)
-                .setPrivacyAlertBtnTextSize(15)
+                .setPrivacyAlertBtnTextSize(16)
+                .setPrivacyAlertBtnHeigth(50)
+                .setPrivacyAlertBtnHorizontalMargin(22)
+                .setPrivacyAlertBtnVerticalMargin(16)
                 .setPrivacyAlertBtnTypeface(Typeface.DEFAULT_BOLD)
                 .setPrivacyAlertBtnBgStateListDrawable(loginButtonBackground())
                 .setPrivacyAlertCloseBtnShow(true)
+                .setPrivacyAlertCloseImagDrawable(alertCloseDrawable)
+                .setPrivacyAlertCloseImgWidth(18)
+                .setPrivacyAlertCloseImgHeight(18)
                 .setAppPrivacyOne(protocolTitle(current.termsTitle), current.termsUrl)
                 .setAppPrivacyTwo(protocolTitle(current.privacyTitle), current.privacyUrl)
                 .setVendorPrivacyPrefix("《")

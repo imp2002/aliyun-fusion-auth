@@ -93,22 +93,18 @@ static void AFDismissOwnedController(UIViewController *controller, void (^comple
   AFDismissOwnedControllerWithRetries(controller, 40, completion);
 }
 
-static UIImage *AFFullScreenButtonImage(UIColor *topColor, UIColor *bottomColor, CGFloat radius) {
-  CGSize size = CGSizeMake(60, 52);
+static UIImage *AFFullScreenButtonImage(UIColor *fillColor, CGFloat radius) {
+  CGFloat dim = radius * 2 + 4;
+  CGSize size = CGSizeMake(dim, dim);
   UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size];
   UIImage *image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
     UIBezierPath *path = [UIBezierPath bezierPathWithRoundedRect:(CGRect){CGPointZero, size}
                                                     cornerRadius:radius];
-    [path addClip];
-    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-    NSArray *colors = @[ (__bridge id)topColor.CGColor, (__bridge id)bottomColor.CGColor ];
-    CGGradientRef gradient = CGGradientCreateWithColors(space, (__bridge CFArrayRef)colors, NULL);
-    CGContextDrawLinearGradient(ctx.CGContext, gradient, CGPointZero,
-                                CGPointMake(size.width, size.height), 0);
-    CGGradientRelease(gradient);
-    CGColorSpaceRelease(space);
+    [fillColor setFill];
+    [path fill];
   }];
-  return [image resizableImageWithCapInsets:UIEdgeInsetsMake(radius, radius, radius, radius)];
+  return [image resizableImageWithCapInsets:UIEdgeInsetsMake(radius, radius, radius, radius)
+                               resizingMode:UIImageResizingModeStretch];
 }
 
 static UIImage *AFCloseIconImage(UIColor *color) {
@@ -121,6 +117,23 @@ static UIImage *AFCloseIconImage(UIColor *color) {
     [path moveToPoint:CGPointMake(18, 4)];
     [path addLineToPoint:CGPointMake(4, 18)];
     path.lineWidth = 2.0;
+    path.lineCapStyle = kCGLineCapRound;
+    [color setStroke];
+    [path stroke];
+  }];
+  return [image imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
+}
+
+static UIImage *AFSheetCloseIconImage(UIColor *color) {
+  CGSize size = CGSizeMake(16, 16);
+  UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size];
+  UIImage *image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+    UIBezierPath *path = [UIBezierPath bezierPath];
+    [path moveToPoint:CGPointMake(3, 3)];
+    [path addLineToPoint:CGPointMake(13, 13)];
+    [path moveToPoint:CGPointMake(13, 3)];
+    [path addLineToPoint:CGPointMake(3, 13)];
+    path.lineWidth = 1.8;
     path.lineCapStyle = kCGLineCapRound;
     [color setStroke];
     [path stroke];
@@ -271,6 +284,7 @@ static BOOL AFResolveDarkMode(NSNumber *overrideDarkMode, UIViewController *pres
 - (void)finish:(id)value;
 - (void)cancelWithReply:(FlutterResult)reply;
 - (void)chooseEmailLogin;
+- (void)closePrivacyAlert;
 - (void)handleSmsCommand:(FlutterMethodCall *)call result:(FlutterResult)result;
 - (void)handoffSms;
 - (void)snapshotNumberPageWithReply:(FlutterResult)reply;
@@ -458,6 +472,12 @@ static AFFusionSession *AFActiveSession;
 
 - (void)chooseEmailLogin {
   [self chooseInput:@"email_login" message:@"请输入邮箱验证码登录"];
+}
+
+- (void)closePrivacyAlert {
+  if (self.finished)
+    return;
+  [self.handler closeNumberAuthPrivactAlertView];
 }
 
 - (void)chooseInput:(NSString *)code message:(NSString *)message {
@@ -1063,14 +1083,10 @@ static AFFusionSession *AFActiveSession;
                                          green:0x92 / 255.0
                                           blue:0xFF / 255.0
                                          alpha:1.0];
-    UIColor *brandTop = [UIColor colorWithRed:0x19 / 255.0
-                                        green:0xA0 / 255.0
-                                         blue:0xFF / 255.0
-                                        alpha:1.0];
-    UIColor *brandBottom = [UIColor colorWithRed:0x00 / 255.0
-                                           green:0x84 / 255.0
-                                            blue:0xFF / 255.0
-                                           alpha:1.0];
+    UIColor *brandPressed = [UIColor colorWithRed:0x00 / 255.0
+                                            green:0x7C / 255.0
+                                             blue:0xE0 / 255.0
+                                            alpha:1.0];
     UIColor *dividerColor =
         isDark ? [UIColor colorWithWhite:1.0 alpha:0.20] : [UIColor colorWithWhite:0.0 alpha:0.15];
 
@@ -1160,9 +1176,11 @@ static AFFusionSession *AFActiveSession;
       };
     }
 
-    UIImage *btnNormal = AFFullScreenButtonImage(brandTop, brandBottom, 14);
-    UIImage *btnPressed = AFFullScreenButtonImage(brandBottom, brandBottom, 14);
-    model.loginBtnBgImgs = @[ btnNormal, btnPressed, btnNormal ];
+    UIImage *btnNormal = AFFullScreenButtonImage(brandBlue, 14);
+    UIImage *btnPressed = AFFullScreenButtonImage(brandPressed, 14);
+    // @[active, inactive, highlighted]: solid stretchable brand blue prevents horizontal tiling
+    // bands when checkbox toggles from unchecked to checked.
+    model.loginBtnBgImgs = @[ btnNormal, btnNormal, btnPressed ];
     model.loginBtnText = [[NSAttributedString alloc]
         initWithString:isLoginScene ? @"本机号码一键登录" : @"本机号码一键认证"
             attributes:@{
@@ -1205,17 +1223,21 @@ static AFFusionSession *AFActiveSession;
     };
     model.privacyAlertIsNeedShow = YES;
     model.privacyAlertIsNeedAutoLogin = YES;
-    model.privacyAlertCornerRadiusArray = @[ @20, @20, @20, @20 ];
+    model.privacyAlertMaskIsNeedShow = YES;
+    model.tapPrivacyAlertMaskCloseAlert = YES;
+    model.privacyAlertMaskColor = UIColor.blackColor;
+    model.privacyAlertMaskAlpha = 0.45;
+    model.privacyAlertAlpha = 1.0;
+    model.privacyAlertCornerRadiusArray = @[ @24, @24, @24, @24 ];
     model.privacyAlertBackgroundColor = surfaceColor;
-    model.privacyAlertTitleBackgroundColor = surfaceColor;
-    model.privacyAlertContentBackgroundColor = surfaceColor;
+    model.privacyAlertTitleBackgroundColor = UIColor.clearColor;
+    model.privacyAlertContentBackgroundColor = UIColor.clearColor;
     model.privacyAlertTitleContent = @"服务协议与隐私保护";
     model.privacyAlertTitleColor = textPrimary;
-    model.privacyAlertTitleFont = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
+    model.privacyAlertTitleFont = [UIFont systemFontOfSize:18 weight:UIFontWeightBold];
     model.privacyAlertTitleAlignment = NSTextAlignmentCenter;
-    model.privacyAlertPreText = @"请先阅读并同意";
-    model.privacyAlertSufText =
-        isLoginScene ? @"，同意后将使用本机号码一键登录" : @"，同意后将验证本机号码";
+    model.privacyAlertPreText = @"为了保障你的账号安全与合法权益，请先阅读并同意";
+    model.privacyAlertSufText = @"。";
     model.privacyAlertContentFont = [UIFont systemFontOfSize:14 weight:UIFontWeightRegular];
     model.privacyAlertContentColors = @[ textSecondary, brandBlue ];
     model.privacyAlertOperatorColor = brandBlue;
@@ -1225,7 +1247,55 @@ static AFFusionSession *AFActiveSession;
     model.privacyAlertBtnContent = isLoginScene ? @"同意并登录" : @"同意并认证";
     model.privacyAlertBtnBackgroundImages = @[ btnNormal, btnPressed ];
     model.privacyAlertButtonTextColors = @[ UIColor.whiteColor, UIColor.whiteColor ];
-    model.privacyAlertButtonFont = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
+    model.privacyAlertButtonFont = [UIFont systemFontOfSize:16 weight:UIFontWeightSemibold];
+    model.privacyAlertCloseButtonIsNeedShow = YES;
+    model.privacyAlertCloseButtonImage =
+        AFSheetCloseIconImage([textSecondary colorWithAlphaComponent:0.70]);
+    // Bottom-anchored floating consent sheet matching Flutter's _ConsentBottomSheet:
+    // slides up from bottom, keeps all clickable agreement links unobstructed above the CTA.
+    model.privacyAlertFrameBlock = ^CGRect(CGSize screen, CGSize parent, CGRect frame) {
+      CGFloat width = MIN(420, MAX(280, parent.width - 24));
+      CGFloat height = 296;
+      CGFloat bottomInset = screen.height >= 812 ? 34 : 16;
+      CGFloat y = MAX(40, parent.height - height - bottomInset);
+      return CGRectMake((parent.width - width) / 2.0, y, width, height);
+    };
+    model.privacyAlertCloseFrameBlock = ^CGRect(CGSize screen, CGSize parent, CGRect frame) {
+      return CGRectMake(parent.width - 44, 10, 34, 34);
+    };
+    model.privacyAlertTitleFrameBlock = ^CGRect(CGSize screen, CGSize parent, CGRect frame) {
+      return CGRectMake(24, 28, MAX(100, parent.width - 48), 28);
+    };
+    model.privacyAlertPrivacyContentFrameBlock =
+        ^CGRect(CGSize screen, CGSize parent, CGRect frame) {
+          return CGRectMake(24, 68, MAX(120, parent.width - 48), 96);
+        };
+    model.privacyAlertButtonFrameBlock = ^CGRect(CGSize screen, CGSize parent, CGRect frame) {
+      return CGRectMake(22, parent.height - 118, MAX(120, parent.width - 44), 50);
+    };
+    UIView *sheetGrabber = [[UIView alloc] init];
+    sheetGrabber.backgroundColor = [textSecondary colorWithAlphaComponent:0.28];
+    sheetGrabber.layer.cornerRadius = 2.0;
+    sheetGrabber.userInteractionEnabled = NO;
+    UIButton *sheetDismissBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+    [sheetDismissBtn setTitle:@"暂不同意" forState:UIControlStateNormal];
+    [sheetDismissBtn setTitleColor:textSecondary forState:UIControlStateNormal];
+    sheetDismissBtn.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
+    [sheetDismissBtn addTarget:self
+                        action:@selector(closePrivacyAlert)
+              forControlEvents:UIControlEventTouchUpInside];
+    model.privacyAlertCustomViewBlock = ^(UIView *superCustomView) {
+      [superCustomView addSubview:sheetGrabber];
+      [superCustomView addSubview:sheetDismissBtn];
+    };
+    model.privacyAlertCustomViewLayoutBlock =
+        ^(CGRect alertFrame, CGRect titleFrame, CGRect contentFrame, CGRect btnFrame,
+          CGRect closeFrame) {
+          CGFloat w = alertFrame.size.width;
+          CGFloat h = alertFrame.size.height;
+          sheetGrabber.frame = CGRectMake((w - 36) / 2.0, 12, 36, 4);
+          sheetDismissBtn.frame = CGRectMake(22, h - 58, MAX(120, w - 44), 44);
+        };
 
     if (hasAlternate) {
       model.changeBtnTitle =

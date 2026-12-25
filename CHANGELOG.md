@@ -2,6 +2,11 @@
 
 简体中文 | [English](doc/changelog.en.md)
 
+## 0.2.4
+
+- 修复 iOS 一键登录主按钮与协议弹窗按钮因斜向渐变图按默认平铺（Tile）拉伸而出现竖向蓝色条纹的问题，改为纯色品牌蓝 `#0092FF` / `#007CE0` 配合 `UIImageResizingModeStretch`。
+- 重构 iOS 与 Android 一键登录二次协议确认弹窗为底部上滑浮动卡片样式（对齐 Flutter 底部 Sheet：24pt 圆角、顶部拖拽条、清晰居中的可点击蓝色协议链接、底部满宽 50pt 按钮与「暂不同意」关闭入口），修复 iOS 弹窗中协议正文被按钮遮挡且底部留白过大的问题。
+
 ## 0.2.3
 
 - 修复 Android 应用内短信认证交接阶段调用 `FusionSmsActivity.setVisible(false)` 导致 Android 6.0+ 在 `FusionSmsActivity` 重新 `onResume()` 时抛出 `IllegalStateException: did not call finish() prior to onResume() completing` 的崩溃。
