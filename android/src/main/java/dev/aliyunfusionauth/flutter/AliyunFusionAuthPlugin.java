@@ -862,7 +862,6 @@ public final class AliyunFusionAuthPlugin
         TextView alternateBtn = root.findViewById(R.id.aliyun_fusion_auth_alternate_login);
         TextView emailBtn = root.findViewById(R.id.aliyun_fusion_auth_email_login);
         View divider1 = root.findViewById(R.id.aliyun_fusion_auth_divider_1);
-        View divider2 = root.findViewById(R.id.aliyun_fusion_auth_divider_2);
         View secondaryRow = root.findViewById(R.id.aliyun_fusion_auth_secondary_entries);
 
         boolean showPhoneInput = current.allowSmsFallback && !current.phoneInputLabel.isEmpty();
@@ -910,15 +909,10 @@ public final class AliyunFusionAuthPlugin
             }
         }
         if (divider1 != null) {
-            divider1.setVisibility(
-                    showAlternate && (showPhoneInput || showEmail) ? View.VISIBLE : View.GONE);
-        }
-        if (divider2 != null) {
-            divider2.setVisibility(showPhoneInput && showEmail ? View.VISIBLE : View.GONE);
+            divider1.setVisibility(showAlternate && showEmail ? View.VISIBLE : View.GONE);
         }
         if (secondaryRow != null) {
-            secondaryRow.setVisibility(
-                    showPhoneInput || showAlternate || showEmail ? View.VISIBLE : View.GONE);
+            secondaryRow.setVisibility(showAlternate || showEmail ? View.VISIBLE : View.GONE);
         }
 
         ViewTreeObserver.OnGlobalLayoutListener layoutListener = () -> {
@@ -1008,9 +1002,21 @@ public final class AliyunFusionAuthPlugin
         if (divider1 != null) {
             divider1.setBackgroundColor(dividerColor);
         }
-        View divider2 = root.findViewById(R.id.aliyun_fusion_auth_divider_2);
-        if (divider2 != null) {
-            divider2.setBackgroundColor(dividerColor);
+        View switchPill = root.findViewById(R.id.aliyun_fusion_auth_phone_input);
+        if (switchPill != null) {
+            GradientDrawable pillNormal = new GradientDrawable();
+            pillNormal.setColor(isDark ? 0x2E0092FF : 0x1A0092FF);
+            pillNormal.setCornerRadius(14f * density);
+            pillNormal.setStroke(Math.max(1, Math.round(density)), isDark ? 0x4D0092FF : 0x330092FF);
+            GradientDrawable pillPressed = new GradientDrawable();
+            pillPressed.setColor(isDark ? 0x470092FF : 0x2E0092FF);
+            pillPressed.setCornerRadius(14f * density);
+            pillPressed.setStroke(Math.max(1, Math.round(density)), isDark ? 0x660092FF : 0x470092FF);
+            StateListDrawable pillStates = new StateListDrawable();
+            pillStates.addState(new int[] {android.R.attr.state_pressed}, pillPressed);
+            pillStates.addState(new int[0], pillNormal);
+            switchPill.setBackground(pillStates);
+            switchPill.setElevation(12f * density);
         }
     }
 
@@ -1065,8 +1071,12 @@ public final class AliyunFusionAuthPlugin
         }
 
         int bodyTop = Math.round(layout.bodyTopDp * density);
+        View numberView = page.findViewById(com.alicom.fusion.auth.R.id.authsdk_number_view);
         int numberTop = vendorTop(page, com.alicom.fusion.auth.R.id.authsdk_number_view,
                 rootLocation[1], bodyTop + Math.round(layout.numberOffsetDp * density));
+        int numberHeight = numberView != null && numberView.getHeight() > 0
+                ? numberView.getHeight()
+                : Math.round(36 * density);
         View header = root.findViewById(R.id.aliyun_fusion_auth_header);
         int headerHeight = header != null ? header.getHeight() : 0;
         if (header != null && headerHeight > 0
@@ -1076,6 +1086,46 @@ public final class AliyunFusionAuthPlugin
             int headerTop = Math.max(statusInset + Math.round(CLOSE_ROW_DP * density),
                     numberTop - headerHeight - Math.round(20 * density));
             placeOverlayView(header, headerTop);
+        }
+
+        // Position the sleek "换号" pill immediately to the right of the centered masked number.
+        View switchPill = root.findViewById(R.id.aliyun_fusion_auth_phone_input);
+        if (switchPill != null && switchPill.getVisibility() == View.VISIBLE
+                && switchPill.getWidth() > 0 && root.getWidth() > 0) {
+            int centerX = root.getWidth() / 2;
+            float measuredNumberWidth = 178f * density;
+            if (numberView instanceof ViewGroup) {
+                ViewGroup group = (ViewGroup) numberView;
+                for (int i = 0; i < group.getChildCount(); i++) {
+                    View child = group.getChildAt(i);
+                    if (child instanceof TextView && child.getVisibility() == View.VISIBLE) {
+                        CharSequence text = ((TextView) child).getText();
+                        String str = text != null ? text.toString().trim() : "";
+                        if (!str.isEmpty() && !"+86".equals(str)) {
+                            float measured = ((TextView) child).getPaint().measureText(str);
+                            if (measured > 0f) {
+                                measuredNumberWidth = measured;
+                            }
+                            int[] numLoc = new int[2];
+                            child.getLocationOnScreen(numLoc);
+                            if (child.getWidth() > 0) {
+                                centerX = numLoc[0] - rootLocation[0] + child.getWidth() / 2;
+                            }
+                            break;
+                        }
+                    }
+                }
+            }
+            int pillWidth = switchPill.getWidth();
+            int pillHeight = switchPill.getHeight();
+            int maxX = Math.max(0, root.getWidth() - Math.round(20 * density) - pillWidth);
+            int targetX = Math.min(
+                    centerX + Math.round(measuredNumberWidth / 2f) + Math.round(10 * density),
+                    maxX);
+            int targetY = numberTop + (numberHeight - pillHeight) / 2;
+            switchPill.setTranslationX(targetX - switchPill.getLeft());
+            switchPill.setTranslationY(targetY - switchPill.getTop());
+            switchPill.setAlpha(1f);
         }
 
         View login = page.findViewById(com.alicom.fusion.auth.R.id.authsdk_login_view);

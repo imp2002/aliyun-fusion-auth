@@ -1092,20 +1092,11 @@ static AFFusionSession *AFActiveSession;
     model.nameLabelFrameBlock = ^CGRect(CGSize screen, CGSize parent, CGRect frame) {
       return CGRectZero;
     };
-    model.numberColor = textPrimary;
-    model.numberFont = [UIFont monospacedDigitSystemFontOfSize:28 weight:UIFontWeightBold];
-    model.numberFrameBlock = ^CGRect(CGSize screen, CGSize parent, CGRect frame) {
-      // Full-screen contentView starts below the navigation bar (~98pt on notched iPhones);
-      // anchor at 0.30 of parent height (min 204pt) so hero badge + greeting + number + CTA +
-      // secondary links + privacy row sit balanced in the visible screen center.
-      CGFloat numberY = MAX(204, parent.height * 0.30);
-      return CGRectMake((parent.width - frame.size.width) / 2.0, numberY, frame.size.width,
-                        MAX(36, frame.size.height));
-    };
-
     // Secondary pure-blue entries row below login button (strictly centered, unified with Android):
-    // [密码登录 (if enabled) | 换号 (if allowed) | 邮箱验证码登录 (if enabled)]
+    // [密码登录 (if enabled) | 邮箱验证码登录 (if enabled)]
+    // The optional switch-number pill ("换号") sits cleanly to the right of the masked phone number.
     UIFont *entryFont = [UIFont systemFontOfSize:13.5 weight:UIFontWeightMedium];
+    UIFont *switchPillFont = [UIFont systemFontOfSize:12.5 weight:UIFontWeightSemibold];
     BOOL hasAlternate = self.alternateLoginLabel.length > 0;
     BOOL showSwitch = self.allowSmsFallback && self.phoneInputLabel.length > 0;
     BOOL hasEmail = self.emailLoginLabel.length > 0;
@@ -1115,27 +1106,54 @@ static AFFusionSession *AFActiveSession;
             ? ceil([self.alternateLoginLabel sizeWithAttributes:@{NSFontAttributeName : entryFont}]
                        .width)
             : 0;
-    CGFloat switchWidth =
+    CGFloat switchTextWidth =
         showSwitch
-            ? ceil([self.phoneInputLabel sizeWithAttributes:@{NSFontAttributeName : entryFont}]
+            ? ceil([self.phoneInputLabel sizeWithAttributes:@{NSFontAttributeName : switchPillFont}]
                        .width)
             : 0;
+    CGFloat switchPillWidth = showSwitch ? MAX(50, switchTextWidth + 22) : 0;
+    CGFloat switchPillHeight = 28;
     CGFloat emailWidth =
         hasEmail ? ceil([self.emailLoginLabel sizeWithAttributes:@{NSFontAttributeName : entryFont}]
                             .width)
                  : 0;
-    NSInteger entryCount = (hasAlternate ? 1 : 0) + (showSwitch ? 1 : 0) + (hasEmail ? 1 : 0);
+    NSInteger entryCount = (hasAlternate ? 1 : 0) + (hasEmail ? 1 : 0);
     CGFloat totalEntriesWidth =
-        altWidth + switchWidth + emailWidth + (entryCount > 1 ? (entryCount - 1) * entryGap : 0);
+        altWidth + emailWidth + (entryCount > 1 ? (entryCount - 1) * entryGap : 0);
+
+    model.numberColor = textPrimary;
+    model.numberFont = [UIFont monospacedDigitSystemFontOfSize:28 weight:UIFontWeightBold];
+    model.numberFrameBlock = ^CGRect(CGSize screen, CGSize parent, CGRect frame) {
+      // Full-screen contentView starts below the navigation bar (~98pt on notched iPhones);
+      // anchor at 0.30 of parent height (min 204pt) so hero badge + greeting + number + CTA +
+      // secondary links + privacy row sit balanced in the visible screen center.
+      CGFloat numberY = MAX(204, parent.height * 0.30);
+      CGFloat numX = (parent.width - frame.size.width) / 2.0;
+      if (showSwitch) {
+        CGFloat rightEdge = numX + frame.size.width + 10 + switchPillWidth;
+        if (rightEdge > parent.width - 16) {
+          numX = MAX(16, (parent.width - (frame.size.width + 10 + switchPillWidth)) / 2.0);
+        }
+      }
+      return CGRectMake(numX, numberY, frame.size.width, MAX(36, frame.size.height));
+    };
 
     if (showSwitch && model.otherLoginButton) {
-      [model.otherLoginButton setTitleColor:brandBlue forState:UIControlStateNormal];
-      model.otherLoginButton.titleLabel.font = entryFont;
+      UIButton *switchBtn = model.otherLoginButton;
+      [switchBtn setTitleColor:brandBlue forState:UIControlStateNormal];
+      switchBtn.titleLabel.font = switchPillFont;
+      switchBtn.backgroundColor = [brandBlue colorWithAlphaComponent:isDark ? 0.18 : 0.10];
+      switchBtn.layer.cornerRadius = switchPillHeight / 2.0;
+      switchBtn.layer.borderWidth = 1.0;
+      switchBtn.layer.borderColor =
+          [brandBlue colorWithAlphaComponent:isDark ? 0.30 : 0.20].CGColor;
+      switchBtn.clipsToBounds = YES;
       model.otherLoginButtonFrameBlock = ^CGRect(CGSize screen, CGSize parent, CGRect frame) {
         CGFloat numberY = MAX(204, parent.height * 0.30);
-        CGFloat startX =
-            (parent.width - totalEntriesWidth) / 2.0 + (hasAlternate ? altWidth + entryGap : 0);
-        return CGRectMake(startX, numberY + 132, switchWidth, 40);
+        CGFloat estimatedRight = (parent.width + 188) / 2.0 + 10;
+        CGFloat pillX = MIN(estimatedRight, parent.width - 20 - switchPillWidth);
+        return CGRectMake(pillX, numberY + (36 - switchPillHeight) / 2.0, switchPillWidth,
+                          switchPillHeight);
       };
     }
 
@@ -1250,7 +1268,6 @@ static AFFusionSession *AFActiveSession;
 
     UIButton *emailBtn = nil;
     UIView *divider1 = nil;
-    UIView *divider2 = nil;
     if (hasEmail) {
       emailBtn = [UIButton buttonWithType:UIButtonTypeSystem];
       [emailBtn setTitle:self.emailLoginLabel forState:UIControlStateNormal];
@@ -1260,17 +1277,13 @@ static AFFusionSession *AFActiveSession;
                     action:@selector(chooseEmailLogin)
           forControlEvents:UIControlEventTouchUpInside];
     }
-    if (hasAlternate && (showSwitch || hasEmail)) {
+    if (hasAlternate && hasEmail) {
       divider1 = [[UIView alloc] init];
       divider1.backgroundColor = dividerColor;
       divider1.userInteractionEnabled = NO;
     }
-    if (showSwitch && hasEmail) {
-      divider2 = [[UIView alloc] init];
-      divider2.backgroundColor = dividerColor;
-      divider2.userInteractionEnabled = NO;
-    }
 
+    __weak UIButton *weakSwitchPill = showSwitch ? model.otherLoginButton : nil;
     model.customViewBlock = ^(UIView *parent) {
       [parent addSubview:heroBadge];
       if (greetingLabel)
@@ -1279,8 +1292,6 @@ static AFFusionSession *AFActiveSession;
         [parent addSubview:subtitleLabel];
       if (divider1)
         [parent addSubview:divider1];
-      if (divider2)
-        [parent addSubview:divider2];
       if (emailBtn)
         [parent addSubview:emailBtn];
     };
@@ -1300,6 +1311,12 @@ static AFFusionSession *AFActiveSession;
             CGFloat badgeY = MAX(CGRectGetMaxY(nav) + 20, CGRectGetMinY(number) - 88);
             heroBadge.frame = CGRectMake((contentWidth - 64) / 2.0, badgeY, 64, 64);
           }
+          UIButton *switchPillBtn = weakSwitchPill;
+          if (switchPillBtn && !CGRectIsEmpty(number)) {
+            CGFloat pillX = MIN(CGRectGetMaxX(number) + 10, contentWidth - 20 - switchPillWidth);
+            CGFloat pillY = CGRectGetMidY(number) - switchPillHeight / 2.0;
+            switchPillBtn.frame = CGRectMake(pillX, pillY, switchPillWidth, switchPillHeight);
+          }
           CGFloat entryY = CGRectGetMaxY(login) + 14;
           CGFloat rowStartX = (contentWidth - totalEntriesWidth) / 2.0;
           CGFloat rowMidY = entryY + 20;
@@ -1307,15 +1324,8 @@ static AFFusionSession *AFActiveSession;
             CGFloat div1X = rowStartX + altWidth + (entryGap - 1) / 2.0;
             divider1.frame = CGRectMake(div1X, rowMidY - 6.5, 1, 13);
           }
-          if (divider2) {
-            CGFloat switchEndX =
-                rowStartX + (hasAlternate ? altWidth + entryGap : 0) + switchWidth;
-            CGFloat div2X = switchEndX + (entryGap - 1) / 2.0;
-            divider2.frame = CGRectMake(div2X, rowMidY - 6.5, 1, 13);
-          }
           if (emailBtn) {
-            CGFloat emailStartX = rowStartX + (hasAlternate ? altWidth + entryGap : 0) +
-                                  (showSwitch ? switchWidth + entryGap : 0);
+            CGFloat emailStartX = rowStartX + (hasAlternate ? altWidth + entryGap : 0);
             emailBtn.frame = CGRectMake(emailStartX, entryY, emailWidth, 40);
           }
         };
