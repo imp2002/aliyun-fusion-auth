@@ -2,6 +2,13 @@
 
 简体中文 | [English](doc/changelog.en.md)
 
+## 0.2.3
+
+- 修复 Android 应用内短信认证交接阶段调用 `FusionSmsActivity.setVisible(false)` 导致 Android 6.0+ 在 `FusionSmsActivity` 重新 `onResume()` 时抛出 `IllegalStateException: did not call finish() prior to onResume() completing` 的崩溃。
+- 为 Android 后台保活的 `FusionSmsActivity` 增加作用域绑定的 `ActivityLifecycleCallbacks`（随会话 `release()` 严格反注册）：一旦主页面退出导致底层短信页重新露面，立即无动画 `finish()` 并清理会话；若系统回收/重建该 Activity 则及时失效会话，杜绝空白露底、悬空引用与卡死。
+- 优化 Android 一键登录页 `alignOverlay`：缓存「换号」胶囊坐标依赖尺寸，消除 `OnGlobalLayoutListener` 热路径重复测量与文本宽度计算；同步加固协议页 `WebView` 销毁前解绑父容器及 URL `userInfo` 校验。
+- 修复 Dart 层 `app_sms_ready` 晚于 `cancel()` 抵达时残留 `_smsSessionId` 及短信终端错误未同步清空会话状态的竞态问题。
+
 ## 0.2.2
 
 - 修复 iOS 全屏一键登录页协议勾选栏因 `contentView` 导航栏偏移而被推至屏幕底部之外不可见的问题，改为紧贴次级入口下方展示并绘制浅/深色自适配圆形勾选图标。

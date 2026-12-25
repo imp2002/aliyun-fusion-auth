@@ -4,8 +4,10 @@ import android.app.Activity;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
+import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.ViewGroup;
+import android.view.ViewParent;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
@@ -82,7 +84,8 @@ public final class FusionAuthProtocolActivity extends Activity {
         if (url == null)
             return false;
         Uri uri = Uri.parse(url);
-        return "https".equalsIgnoreCase(uri.getScheme()) && uri.getHost() != null;
+        return "https".equalsIgnoreCase(uri.getScheme()) && !TextUtils.isEmpty(uri.getHost())
+                && uri.getUserInfo() == null;
     }
 
     static void closeOpenPage() {
@@ -98,6 +101,10 @@ public final class FusionAuthProtocolActivity extends Activity {
             openPage.clear();
         if (webView != null) {
             webView.stopLoading();
+            ViewParent parent = webView.getParent();
+            if (parent instanceof ViewGroup) {
+                ((ViewGroup) parent).removeView(webView);
+            }
             webView.destroy();
             webView = null;
         }

@@ -180,7 +180,9 @@ class AliyunFusionAuth {
       _numberPageRetained = retained;
       return FusionAuthResult(verifyToken: token, numberPageRetained: retained);
     } on PlatformException catch (error) {
-      if (error.code == 'app_sms_ready' && error.details is Map) {
+      if (generation == _generation &&
+          error.code == 'app_sms_ready' &&
+          error.details is Map) {
         final id = (error.details as Map)['sessionId'];
         if (id is String && id.isNotEmpty) _smsSessionId = id;
       }
@@ -312,7 +314,13 @@ class AliyunFusionAuth {
       } catch (_) {}
       throw PlatformException(code: 'timeout', message: '短信认证超时，请重新获取验证码');
     } on PlatformException catch (error) {
-      if (error.code == 'sms_session_expired') _smsSessionId = null;
+      if (error.code == 'sms_session_expired' ||
+          error.code == 'timeout' ||
+          error.code == 'token_expired' ||
+          error.code == 'cancelled') {
+        _smsSessionId = null;
+        if (!_authenticating && !_numberPageRetained) _sessionId = null;
+      }
       rethrow;
     }
   }

@@ -1,14 +1,17 @@
 package dev.aliyunfusionauth.flutter;
 
 import android.app.Activity;
+import android.app.Application;
 import android.content.Context;
 import android.content.ContextWrapper;
 import android.content.Intent;
 import android.content.res.Configuration;
 import android.graphics.Rect;
 import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.Spannable;
@@ -105,6 +108,7 @@ public final class AliyunFusionAuthPlugin
         boolean originalReplied;
         boolean smsReady;
         boolean smsHandoffScheduled;
+        boolean smsBackgrounded;
         String stageRequestId;
         String smsSessionId;
         String smsOperation;
@@ -112,6 +116,7 @@ public final class AliyunFusionAuthPlugin
         String smsSentPhone;
         AlicomFusionVerifyCodeView smsView;
         Activity smsActivity;
+        Application.ActivityLifecycleCallbacks smsLifecycleCallbacks;
         MethodChannel.Result smsReply;
         Runnable smsTimeout;
 
@@ -590,6 +595,11 @@ public final class AliyunFusionAuthPlugin
                     boolean autoInput, AlicomFusionVerifyCodeView view) {
                 if (current.appSms) {
                     view.getRootRl().setVisibility(View.INVISIBLE);
+                    Activity smsHost = unwrapActivity(view.getRootRl().getContext());
+                    if (smsHost != null && smsHost.getWindow() != null) {
+                        int bgColor = isDarkMode(smsHost, current) ? 0xFF111214 : 0xFFFFFFFF;
+                        smsHost.getWindow().setBackgroundDrawable(new ColorDrawable(bgColor));
+                    }
                     main.post(() -> handoffSms(current, view));
                     return;
                 }
@@ -676,6 +686,10 @@ public final class AliyunFusionAuthPlugin
         int lastLoginBottom = Integer.MIN_VALUE;
         int lastStatusInset = Integer.MIN_VALUE;
         int lastHeaderHeight = Integer.MIN_VALUE;
+        int lastPillNumberTop = Integer.MIN_VALUE;
+        int lastPillNumberHeight = Integer.MIN_VALUE;
+        int lastPillRootWidth = Integer.MIN_VALUE;
+        int lastPillWidth = Integer.MIN_VALUE;
     }
 
     /** SDK offsets for one page, computed before the vendor page is created. */
@@ -1092,7 +1106,15 @@ public final class AliyunFusionAuthPlugin
         // Position the sleek "换号" pill immediately to the right of the centered masked number.
         View switchPill = root.findViewById(R.id.aliyun_fusion_auth_phone_input);
         if (switchPill != null && switchPill.getVisibility() == View.VISIBLE
-                && switchPill.getWidth() > 0 && root.getWidth() > 0) {
+                && switchPill.getWidth() > 0 && root.getWidth() > 0
+                && (numberTop != state.lastPillNumberTop
+                        || numberHeight != state.lastPillNumberHeight
+                        || root.getWidth() != state.lastPillRootWidth
+                        || switchPill.getWidth() != state.lastPillWidth)) {
+            state.lastPillNumberTop = numberTop;
+            state.lastPillNumberHeight = numberHeight;
+            state.lastPillRootWidth = root.getWidth();
+            state.lastPillWidth = switchPill.getWidth();
             int centerX = root.getWidth() / 2;
             float measuredNumberWidth = 178f * density;
             if (numberView instanceof ViewGroup) {
@@ -1251,34 +1273,109 @@ public final class AliyunFusionAuthPlugin
         });
     }
 
-    private void completeSmsHandoff(Session current, AlicomFusionVerifyCodeView view) {
-        if (session != current || current.smsReady)
-            return;
-        Context viewContext = view.getRootRl().getContext();
+    private static Activity unwrapActivity(Context viewContext) {
         while (viewContext instanceof ContextWrapper && !(viewContext instanceof Activity)) {
             Context base = ((ContextWrapper) viewContext).getBaseContext();
             if (base == viewContext)
                 break;
             viewContext = base;
         }
-        if (!(viewContext instanceof Activity) || activity == null || activity.isFinishing()) {
+        return viewContext instanceof Activity ? (Activity) viewContext : null;
+    }
+
+    private void registerSmsLifecycleCallbacks(Session current) {
+        if (current.smsLifecycleCallbacks != null || context == null)
+            return;
+        Context appContext = context.getApplicationContext();
+        if (!(appContext instanceof Application))
+            return;
+        Application.ActivityLifecycleCallbacks callbacks =
+                new Application.ActivityLifecycleCallbacks() {
+                    @Override
+                    public void onActivityCreated(Activity a, Bundle savedInstanceState) {}
+
+                    @Override
+                    public void onActivityStarted(Activity a) {}
+
+                    @Override
+                    public void onActivityResumed(Activity a) {
+                        if (session == current && a == current.smsActivity
+                                && current.smsBackgrounded) {
+                            // The hidden SMS Activity surfaced unexpectedly (e.g., MainActivity
+                            // closed via Back). Finish it synchronously before returning so it
+                            // never flashes a blank screen or lingers in the task stack.
+                            if (!a.isFinishing()) {
+                                a.finish();
+                                a.overridePendingTransition(0, 0);
+                            }
+                            main.post(() -> fail(current, "cancelled", "已取消手机号认证", null));
+                        }
+                    }
+
+                    @Override
+                    public void onActivityPaused(Activity a) {
+                        if (session == current && a == current.smsActivity && current.smsReady) {
+                            current.smsBackgrounded = true;
+                        }
+                    }
+
+                    @Override
+                    public void onActivityStopped(Activity a) {}
+
+                    @Override
+                    public void onActivitySaveInstanceState(Activity a, Bundle outState) {}
+
+                    @Override
+                    public void onActivityDestroyed(Activity a) {
+                        if (session == current && a == current.smsActivity) {
+                            current.smsActivity = null;
+                            current.smsView = null;
+                            main.post(()
+                                              -> fail(current, "sms_session_expired",
+                                                      "短信认证已过期，请重新获取验证码", null));
+                        }
+                    }
+                };
+        current.smsLifecycleCallbacks = callbacks;
+        ((Application) appContext).registerActivityLifecycleCallbacks(callbacks);
+    }
+
+    private void unregisterSmsLifecycleCallbacks(Session current) {
+        if (current.smsLifecycleCallbacks == null)
+            return;
+        Application.ActivityLifecycleCallbacks callbacks = current.smsLifecycleCallbacks;
+        current.smsLifecycleCallbacks = null;
+        if (context != null && context.getApplicationContext() instanceof Application) {
+            ((Application) context.getApplicationContext())
+                    .unregisterActivityLifecycleCallbacks(callbacks);
+        }
+    }
+
+    private void completeSmsHandoff(Session current, AlicomFusionVerifyCodeView view) {
+        if (session != current || current.smsReady)
+            return;
+        Activity smsHost = unwrapActivity(view.getRootRl().getContext());
+        if (smsHost == null || activity == null || activity.isFinishing()) {
             fail(current, "sms_ui_unavailable", "无法返回短信输入页面，请重试", null);
             return;
         }
         current.smsView = view;
-        current.smsActivity = (Activity) viewContext;
-        // Keep the SDK Activity alive behind the existing Flutter Activity: its
-        // onDestroy releases the SMS manager needed by the public custom UI APIs.
-        if (current.smsActivity != activity) {
-            current.smsActivity.setVisible(false);
-            Intent intent = new Intent(activity, activity.getClass());
-            intent.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT | Intent.FLAG_ACTIVITY_SINGLE_TOP
-                    | Intent.FLAG_ACTIVITY_NO_ANIMATION);
-            activity.startActivity(intent);
-            current.smsActivity.overridePendingTransition(0, 0);
-        }
+        current.smsActivity = smsHost;
         current.smsReady = true;
         current.smsSessionId = UUID.randomUUID().toString();
+        // Keep the SDK Activity alive behind the existing Flutter Activity: its
+        // onDestroy releases the SMS manager needed by the public custom UI APIs.
+        // Never call setVisible(false) on smsActivity: Android 6+ throws
+        // IllegalStateException ("did not call finish() prior to onResume() completing")
+        // whenever a client-invisible Activity resumes without finishing.
+        if (current.smsActivity != activity) {
+            registerSmsLifecycleCallbacks(current);
+            Intent intent = new Intent(current.smsActivity, activity.getClass());
+            intent.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT | Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    | Intent.FLAG_ACTIVITY_NO_ANIMATION);
+            current.smsActivity.startActivity(intent);
+            current.smsActivity.overridePendingTransition(0, 0);
+        }
         current.originalReplied = true;
         current.result.error("app_sms_ready", "请输入手机号",
                 Collections.singletonMap("sessionId", current.smsSessionId));
@@ -1445,6 +1542,8 @@ public final class AliyunFusionAuthPlugin
 
     private void release(Session current) {
         session = null; // Ignore callbacks emitted while the SDK closes its activities.
+        unregisterSmsLifecycleCallbacks(current);
+        current.smsBackgrounded = false;
         main.removeCallbacks(current.authTimeout);
         main.removeCallbacks(current.sessionTimeout);
         if (current.sdkReadyCheck != null) {
@@ -1468,8 +1567,10 @@ public final class AliyunFusionAuthPlugin
             }
             current.business = null;
         }
-        if (current.smsActivity != null && !current.smsActivity.isFinishing())
+        if (current.smsActivity != null && !current.smsActivity.isFinishing()) {
             current.smsActivity.finish();
+            current.smsActivity.overridePendingTransition(0, 0);
+        }
         current.smsActivity = null;
         current.smsView = null;
         current.smsSessionId = null;

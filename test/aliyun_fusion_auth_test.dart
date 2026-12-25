@@ -611,6 +611,85 @@ void main() {
     expect(args['alternateLoginLabel'], '密码登录');
   });
 
+  test('late app_sms_ready after cancel does not leak an active sms session',
+      () async {
+    final pendingAuth = Completer<Map<String, Object?>>();
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'authenticate') return pendingAuth.future;
+      return null;
+    });
+
+    final auth = expectLater(
+      AliyunFusionAuth.authenticate(FusionAuthConfig(
+        authToken: 'test-auth-token',
+        schemeCode: 'FA000000000000000001',
+        appName: '向北App',
+        termsUrl: Uri.parse('https://northward.zone/terms'),
+        privacyUrl: Uri.parse('https://northward.zone/privacy'),
+        privacyAccepted: true,
+        appSms: true,
+      )),
+      throwsA(errorCode('app_sms_ready')),
+    );
+    await AliyunFusionAuth.cancel();
+    pendingAuth.completeError(PlatformException(
+      code: 'app_sms_ready',
+      message: '请输入手机号',
+      details: const {'sessionId': 'stale-sms-session'},
+    ));
+    await auth;
+    expect(AliyunFusionAuth.smsSessionId, isNull);
+    expect(AliyunFusionAuth.hasActiveSession, isFalse);
+  });
+
+  test('terminal sms command errors clear smsSessionId cleanly', () async {
+    for (final code in [
+      'sms_session_expired',
+      'timeout',
+      'token_expired',
+      'cancelled'
+    ]) {
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'authenticate') {
+          throw PlatformException(
+            code: 'app_sms_ready',
+            message: '请输入手机号',
+            details: {'sessionId': 'sms-$code'},
+          );
+        }
+        if (call.method == 'sendSmsCode') {
+          throw PlatformException(code: code, message: 'ended');
+        }
+        return null;
+      });
+
+      await expectLater(
+        AliyunFusionAuth.authenticate(FusionAuthConfig(
+          authToken: 'test-auth-token',
+          schemeCode: 'FA000000000000000001',
+          appName: '向北App',
+          termsUrl: Uri.parse('https://northward.zone/terms'),
+          privacyUrl: Uri.parse('https://northward.zone/privacy'),
+          privacyAccepted: true,
+          appSms: true,
+        )),
+        throwsA(errorCode('app_sms_ready')),
+      );
+      expect(AliyunFusionAuth.smsSessionId, 'sms-$code');
+
+      await expectLater(
+        AliyunFusionAuth.sendSmsCode(
+          sessionId: 'sms-$code',
+          phone: '13800138000',
+          privacyAccepted: true,
+        ),
+        throwsA(errorCode(code)),
+      );
+      expect(AliyunFusionAuth.smsSessionId, isNull);
+      expect(AliyunFusionAuth.hasActiveSession, isFalse);
+    }
+  });
+
   test('string representations do not expose authentication tokens', () {
     expect(config().toString(), isNot(contains('test-auth-token')));
     expect(const FusionAuthResult(verifyToken: 'secret-proof').toString(),
